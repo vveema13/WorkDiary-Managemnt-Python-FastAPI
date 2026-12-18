@@ -1,32 +1,40 @@
 {% extends "base.html" %}
 {% block title %}Review · Work Diary{% endblock %}
 {% block content %}
-<div class="dayhead">
-  <a class="nav" href="/review?period={{ period }}&start={{ prev }}">←</a>
-  <h1>{{ 'Week' if period == 'week' else 'Month' }} of {{ st.start.strftime('%d %b') }} – {{ st.end.strftime('%d %b %Y') }}</h1>
-  <a class="nav" href="/review?period={{ period }}&start={{ next }}">→</a>
-  <a class="btn {{ 'primary' if period == 'week' }}" href="/review?period=week">Week</a>
-  <a class="btn {{ 'primary' if period == 'month' }}" href="/review?period=month">Month</a>
+<div class="pagehead row-head">
+  <div>
+    <h1>{{ 'Week' if period == 'week' else 'Month' }} review</h1>
+    <p class="muted">{{ st.start.strftime('%a %d %b') }} – {{ st.end.strftime('%a %d %b %Y') }}</p>
+  </div>
+  <div class="head-ctl">
+    <a class="btn small" href="/review?period={{ period }}&start={{ prev }}" title="Previous" aria-label="Previous">‹</a>
+    <a class="btn small" href="/review?period={{ period }}&start={{ next }}" title="Next" aria-label="Next">›</a>
+    <div class="seg">
+      <a class="{{ 'on' if period == 'week' }}" href="/review?period=week">Week</a>
+      <a class="{{ 'on' if period == 'month' }}" href="/review?period=month">Month</a>
+    </div>
+  </div>
 </div>
 
 <div class="stats">
-  <div class="stat"><b>{{ st.done }}</b><span>completed</span></div>
+  <div class="stat"><b class="ok">{{ st.done }}</b><span>completed</span></div>
   <div class="stat"><b>{{ st.added }}</b><span>tasks added</span></div>
   <div class="stat"><b>{{ st.came_up }}</b><span>came up (unplanned)</span></div>
-  <div class="stat"><b>{{ st.still_open }}</b><span>of those still open</span></div>
+  <div class="stat"><b class="{{ 'warn' if st.still_open }}">{{ st.still_open }}</b><span>of those still open</span></div>
   <div class="stat"><b>{{ st.dropped }}</b><span>dropped</span></div>
   <div class="stat"><b>{{ st.confirmed }}</b><span>confirmations received</span></div>
-  <div class="stat"><b>{{ st.waiting_now }}</b><span><a href="/waiting">waiting right now</a></span></div>
+  <div class="stat"><b>{{ st.waiting_now }}</b><span><a href="/waiting">awaiting confirmation now</a></span></div>
   <div class="stat"><b>{{ st.completion_rate if st.completion_rate is not none else '—' }}{% if st.completion_rate is not none %}%{% endif %}</b><span>of added now done</span></div>
 </div>
 
 <section class="sec">
-  <h2>Completed vs left open, per day</h2>
-  <table class="table bars">
+  <div class="sec-head"><h2>Done vs left open, per day</h2>
+    <span class="right muted small"><span class="ok">■</span> done · <span class="warn">■</span> left open · ⚡ came up</span></div>
+  <table class="table full bars">
     <tbody>
     {% for d in st.per_day %}
       <tr>
-        <td class="nowrap"><a href="/?d={{ d.date.isoformat() }}">{{ d.date.strftime('%a %d') }}</a></td>
+        <td class="nowrap"><a href="/?d={{ d.date.isoformat() }}">{{ d.date.strftime('%a %d %b') }}</a></td>
         <td class="barcell">
           <span class="bar ok" style="width: {{ (100 * d.done / st.max_bar) | round(1) }}%"></span><span class="bar open" style="width: {{ (100 * d.left_open / st.max_bar) | round(1) }}%"></span>
         </td>
@@ -36,13 +44,12 @@
     {% endfor %}
     </tbody>
   </table>
-  <p class="muted small"><span class="ok">■ done that day</span> · <span class="warn">■ still open on that day</span> · ⚡ came up</p>
 </section>
 
 {% if st.by_tag %}
 <section class="sec">
-  <h2>Completed by tag</h2>
-  <p>{% for tag, n in st.by_tag %}<a class="tag" href="/search?q=%23{{ tag }}">#{{ tag }}</a> {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  <div class="sec-head"><h2>Completed by tag</h2></div>
+  <div class="sec-body tags-row">{% for tag, n in st.by_tag %}<a class="chip" href="/search?q=%23{{ tag }}">#{{ tag }} <b>{{ n }}</b></a>{% endfor %}</div>
 </section>
 {% endif %}
 {% endblock %}

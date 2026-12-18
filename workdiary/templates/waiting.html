@@ -22,7 +22,7 @@
 {% if recent %}
 <section class="sec">
   <div class="sec-head"><h2>Recently confirmed<span class="count">{{ recent | length }}</span></h2></div>
-  <table class="table">
+  <table class="table full">
     <thead><tr><th>Task</th><th>Waited for</th><th>Answer</th><th>Confirmed</th></tr></thead>
     {% for x in recent %}
     <tr>

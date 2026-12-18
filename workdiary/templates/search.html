@@ -2,18 +2,21 @@
 {% from "_macros.html" import section with context %}
 {% block title %}Search · Work Diary{% endblock %}
 {% block content %}
-<h1>Search {% if q %}<span class="muted">“{{ q }}”</span>{% endif %}</h1>
-{% if not q %}
-  <p class="empty">Type in the search box. Use <code>#tag</code> to filter by tag.</p>
-{% else %}
+<div class="pagehead">
+  <h1>Search{% if q %} <span class="muted">“{{ q }}”</span>{% endif %}</h1>
+  {% if not q %}<p class="muted">Type in the search box at the top. Use <code>#tag</code> to filter by tag.</p>{% endif %}
+</div>
+{% if q %}
   {{ section('Tasks', found, 'search', here, empty='No matching tasks.') }}
   {% if notes %}
   <section class="sec">
-    <h2>Diary notes <span class="count">{{ notes | length }}</span></h2>
+    <div class="sec-head"><h2>Diary notes<span class="count">{{ notes | length }}</span></h2></div>
+    <div class="sec-body stack">
     {% for n in notes %}
       <div class="card"><a href="/?d={{ n.date }}"><strong>{{ n.date | short }}</strong></a>
         <pre class="note">{{ n.notes }}</pre></div>
     {% endfor %}
+    </div>
   </section>
   {% endif %}
 {% endif %}

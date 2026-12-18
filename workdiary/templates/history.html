@@ -1,23 +1,28 @@
 {% extends "base.html" %}
 {% block title %}History · Work Diary{% endblock %}
 {% block content %}
-<h1>History</h1>
-{% if days %}
-<table class="table">
-  <thead><tr><th>Day</th><th class="num">Done</th><th class="num">Added</th><th class="num">Came up</th><th class="num">Left open</th><th>Notes</th></tr></thead>
-  <tbody>
-  {% for d in days %}
-    <tr>
-      <td><a href="/?d={{ d.d }}">{{ d.d | short }}</a>{% if d.d == today_iso() %} <span class="pill">today</span>{% endif %}</td>
-      <td class="num ok">{{ d.done or '' }}</td>
-      <td class="num">{{ d.added or '' }}</td>
-      <td class="num">{{ d.came_up or '' }}</td>
-      <td class="num {{ 'warn' if d.left_open }}">{{ d.left_open or '' }}</td>
-      <td class="muted clip">{{ d.note or '' }}</td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-<p class="muted small">"Left open" = tasks still sitting on that day (not done, not rolled forward).</p>
-{% else %}<p class="empty">No history yet. Add something on <a href="/">Today</a>.</p>{% endif %}
+<div class="pagehead">
+  <h1>History</h1>
+  <p class="muted">Every day you used the diary. Click a day to open it.</p>
+</div>
+<section class="sec">
+  {% if days %}
+  <table class="table full">
+    <thead><tr><th>Day</th><th class="num">Done</th><th class="num">Added</th><th class="num">Came up</th><th class="num">Left open</th><th>Notes</th></tr></thead>
+    <tbody>
+    {% for d in days %}
+      <tr>
+        <td class="nowrap"><a href="/?d={{ d.d }}">{{ d.d | short }}</a>{% if d.d == today_iso() %} <span class="pill-day">Today</span>{% endif %}</td>
+        <td class="num ok">{{ d.done or '–' }}</td>
+        <td class="num">{{ d.added or '–' }}</td>
+        <td class="num">{{ d.came_up or '–' }}</td>
+        <td class="num {{ 'warn' if d.left_open }}">{{ d.left_open or '–' }}</td>
+        <td class="muted clip">{{ d.note or '' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty pad">No history yet. Add something on <a href="/">Today</a>.</p>{% endif %}
+</section>
+<p class="muted small">“Left open” = tasks still sitting on that day (not done, not moved forward).</p>
 {% endblock %}

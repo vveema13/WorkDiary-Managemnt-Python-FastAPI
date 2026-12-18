@@ -134,11 +134,43 @@ details[open] > summary.sec-head h2::after { content: "▾"; }
 .sec.blocked .sec-head h2 { color: var(--bad); }
 .sec.muted .task .title, .sec.done .task .title { color: var(--muted); }
 .sec > p, .sec > table, .sec > ul.log, .sec > ul.updates, .sec > .form, .sec > .capture, .sec > .cline, .sec > details.add-conf,
-.sec > .stats, .sec > div:not(.sec-head) { margin-left: 14px; margin-right: 14px; }
+.sec > .stats { margin-left: 14px; margin-right: 14px; }
 .sec > :last-child { margin-bottom: 14px; }
 .sec > .sec-head:last-child, .sec > ul.tasks:last-child, .sec > details:last-child { margin-bottom: 0; }
 .sec > .sec-head + * { margin-top: 12px; }
-.sec > .sec-head + ul.tasks, .sec > .sec-head + .empty { margin-top: 0; }
+.sec > .sec-head + ul.tasks, .sec > .sec-head + .empty, .sec > .sec-head + .sec-body,
+.sec > .sec-head + .table.full, .sec > .table.full:first-child { margin-top: 0; }
+.sec > .sec-body, .sec > .table.full { margin: 0; }
+.sec > .sec-body:last-child, .sec > .table.full:last-child { margin-bottom: 0; }
+/* card body: everything inside a card gets the same 16px inset and vertical rhythm */
+.sec-body { padding: 14px 16px 16px; }
+.sec-body > * + * { margin-top: 12px; }
+.sec-body > p { margin-bottom: 0; }
+.sec-body.stack > .card { margin: 0; }
+.sec-body.stack > * + * { margin-top: 10px; }
+.pad { padding: 14px 16px; margin: 0; }
+.sec-head { padding: 12px 16px; }
+.sec > .empty, .sec > details > .empty { padding: 12px 16px; }
+
+/* page header used by all non-Today pages */
+.pagehead.row-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.head-ctl { display: flex; align-items: center; gap: 6px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); margin-left: 6px; }
+.seg a { padding: 4px 12px; color: var(--muted); font-size: .85rem; }
+.seg a + a { border-left: 1px solid var(--line); }
+.seg a.on { background: var(--accent); color: #fff; }
+.seg a:hover { text-decoration: none; }
+
+/* form helpers */
+.field-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.field-label { min-width: 150px; font-size: .85rem; font-weight: 600; color: var(--muted); }
+.field-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inline-label { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; color: var(--muted); }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.hint-text { display: block; margin-top: 4px; font-size: .76rem; color: var(--faint); }
+.save-bar { margin: -2px 0 16px; }
+.tags-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.tags-row > * + * { margin-top: 0; }
 
 /* ---------- task rows ---------- */
 ul.tasks { list-style: none; margin: 0; padding: 0; }
@@ -291,12 +323,20 @@ ul.log { padding-left: 32px; font-size: .85rem; }
 .card p { margin: 6px 0; }
 pre.note { white-space: pre-wrap; font-family: inherit; margin: 6px 0 0; }
 .table { width: calc(100% - 28px); border-collapse: collapse; }
-.table th, .table td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.table.full { width: 100%; }
+.table.full th:first-child, .table.full td:first-child { padding-left: 16px; }
+.table.full th:last-child, .table.full td:last-child { padding-right: 16px; }
+.table.full thead th { background: var(--hover); border-bottom: 1px solid var(--line); }
+.table.full tbody tr:hover td { background: var(--hover); }
+.table th, .table td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .table tr:last-child td { border-bottom: 0; }
 .table th { font-size: .78rem; color: var(--muted); font-weight: 600; }
 .table .num { text-align: right; }
 .table .clip { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+@media (max-width: 720px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.form label.check { display: inline-flex; align-items: center; margin: 0; font-size: .9rem; color: var(--text); }
+.form label.check input { margin: 0; }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; }
 .stat b { display: block; font-size: 1.5rem; }
 .stat span { color: var(--muted); font-size: .8rem; }
@@ -305,9 +345,13 @@ pre.note { white-space: pre-wrap; font-family: inherit; margin: 6px 0 0; }
 .bar { display: inline-block; height: 12px; vertical-align: middle; }
 .bar.ok { background: var(--ok); border-radius: 4px 0 0 4px; }
 .bar.open { background: var(--warn); opacity: .6; border-radius: 0 4px 4px 0; }
-.chan { display: flex; gap: 12px; align-items: center; padding: 6px 0; flex-wrap: wrap; }
-.chan label.check { min-width: 220px; }
-.days { margin-top: 4px; }
+.chan { display: flex; gap: 12px; align-items: center; padding: 8px 0; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.chan:first-child { padding-top: 0; }
+.chan label.check { min-width: 220px; font-weight: 500; }
+.chan .chan-status { flex: 1; min-width: 160px; }
+.days { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-top: 4px; }
+.days .field-label { min-width: 0; margin-right: 4px; }
+.stat b.ok { color: var(--ok); } .stat b.warn { color: var(--warn); }
 
 /* ---------- small screens ---------- */
 @media (max-width: 720px) {
@@ -324,6 +368,9 @@ pre.note { white-space: pre-wrap; font-family: inherit; margin: 6px 0 0; }
   .pop, .pop.wide, .pop.menu { width: min(320px, calc(100vw - 32px)); }
   .wform .two { grid-template-columns: 1fr; }
   .table { display: block; overflow-x: auto; width: auto; }
+  .table.full { display: table; width: 100%; }
+  .sec:has(> .table.full) { overflow-x: auto; }
+  .table.full td, .table.full th { padding: 8px 10px; }
   .form .grid { grid-template-columns: 1fr; }
   .chan label.check { min-width: 0; }
   .settings-row, .row { flex-wrap: wrap; }

@@ -1,69 +1,80 @@
 {% extends "base.html" %}
 {% block title %}Settings · Work Diary{% endblock %}
 {% block content %}
-<h1>Settings</h1>
-<form method="post" action="/settings" class="form">
+<div class="pagehead">
+  <h1>Settings</h1>
+  <p class="muted">Where reminders go, and when.</p>
+</div>
+
+<form method="post" action="/settings" class="form" id="settings-form">
   <section class="sec">
-    <h2>Notification channels</h2>
-    {% for ch, label in [('email', '📧 Email'), ('teams', '💬 Microsoft Teams'), ('macos', '🔔 macOS notification')] %}
-    <div class="chan">
-      <label class="check"><input type="checkbox" name="notify_{{ ch }}" value="1" {{ 'checked' if s['notify_' + ch] == '1' }}> {{ label }}</label>
-      <span class="muted small">{{ status[ch] }}</span>
-      <button class="btn small" formaction="/settings/test" name="channel" value="{{ ch }}" formnovalidate>Send test</button>
+    <div class="sec-head"><h2>Notification channels</h2></div>
+    <div class="sec-body">
+      {% for ch, label in [('email', '📧 Email'), ('teams', '💬 Microsoft Teams'), ('macos', '🔔 macOS notification')] %}
+      <div class="chan">
+        <label class="check"><input type="checkbox" name="notify_{{ ch }}" value="1" {{ 'checked' if s['notify_' + ch] == '1' }}> {{ label }}</label>
+        <span class="muted small chan-status">{{ status[ch] }}</span>
+        <button class="btn small" formaction="/settings/test" name="channel" value="{{ ch }}" formnovalidate>Send test</button>
+      </div>
+      {% endfor %}
+      <p class="muted small">Addresses, passwords and webhook URLs live in <code>.env</code>. Restart the app after editing it.</p>
     </div>
-    {% endfor %}
-    <p class="muted small">Addresses, passwords and webhook URLs live in <code>.env</code>. Restart the server after editing it.</p>
   </section>
 
   <section class="sec">
-    <h2>Schedule</h2>
-    <div class="grid">
-      <label>Morning digest <input type="time" name="morning_time" value="{{ s.morning_time }}" required></label>
-      <label>Due / overdue alert <input type="time" name="due_alert_time" value="{{ s.due_alert_time }}" required></label>
-      <label>End-of-day summary <input type="time" name="eod_time" value="{{ s.eod_time }}" required></label>
-      <label>"Came up" after <input type="time" name="plan_cutoff" value="{{ s.plan_cutoff }}" required>
-        <span class="muted small">quick captures before this time count as planned</span></label>
-      <label>Updates shown under a task <input type="number" name="updates_shown" min="1" max="20" value="{{ s.updates_shown }}" required>
-        <span class="muted small">older ones expand on click</span></label>
-      <label>Waiting item is “quiet” after (days) <input type="number" name="waiting_stale_days" min="1" max="365" value="{{ s.waiting_stale_days }}" required>
-        <span class="muted small">no update and no follow-up date → flagged 💤</span></label>
-    </div>
-    <div class="days">Workdays:
-      {% for d in weekdays %}<label class="check"><input type="checkbox" name="workdays" value="{{ d }}" {{ 'checked' if d in s.workdays.split(',') }}> {{ d | capitalize }}</label>{% endfor %}
+    <div class="sec-head"><h2>Schedule</h2></div>
+    <div class="sec-body">
+      <div class="grid">
+        <label>Morning digest <input type="time" name="morning_time" value="{{ s.morning_time }}" required></label>
+        <label>Due / overdue alert <input type="time" name="due_alert_time" value="{{ s.due_alert_time }}" required></label>
+        <label>End-of-day summary <input type="time" name="eod_time" value="{{ s.eod_time }}" required></label>
+        <label>“Came up” after <input type="time" name="plan_cutoff" value="{{ s.plan_cutoff }}" required>
+          <span class="hint-text">captures before this time count as planned</span></label>
+        <label>Updates shown under a task <input type="number" name="updates_shown" min="1" max="20" value="{{ s.updates_shown }}" required>
+          <span class="hint-text">older ones expand on click</span></label>
+        <label>Waiting item is “quiet” after (days) <input type="number" name="waiting_stale_days" min="1" max="365" value="{{ s.waiting_stale_days }}" required>
+          <span class="hint-text">no update and no follow-up date</span></label>
+      </div>
+      <div class="days"><span class="field-label">Workdays</span>
+        {% for d in weekdays %}<label class="check"><input type="checkbox" name="workdays" value="{{ d }}" {{ 'checked' if d in s.workdays.split(',') }}> {{ d | capitalize }}</label>{% endfor %}
+      </div>
     </div>
   </section>
-  <button class="btn primary">Save settings</button>
+  <div class="save-bar"><button class="btn primary">Save settings</button></div>
 </form>
 
 <section class="sec">
-  <h2>Send now</h2>
-  <form method="post" action="/send-now" class="inline">
-    <button class="btn" name="kind" value="morning">Morning digest</button>
-    <button class="btn" name="kind" value="due">Due/overdue alert</button>
-    <button class="btn" name="kind" value="eod">End-of-day summary</button>
-  </form>
-  <p class="muted small">Previews: <a href="/preview/morning" target="_blank">morning</a> · <a href="/preview/eod" target="_blank">end of day</a></p>
+  <div class="sec-head"><h2>Send now</h2></div>
+  <div class="sec-body">
+    <form method="post" action="/send-now" class="btn-row">
+      <button class="btn" name="kind" value="morning">Morning digest</button>
+      <button class="btn" name="kind" value="due">Due/overdue alert</button>
+      <button class="btn" name="kind" value="eod">End-of-day summary</button>
+    </form>
+    <p class="muted small">Preview without sending: <a href="/preview/morning" target="_blank">morning</a> · <a href="/preview/eod" target="_blank">end of day</a></p>
+  </div>
 </section>
 
 <section class="sec">
-  <h2>Scheduler</h2>
+  <div class="sec-head"><h2>Scheduler</h2></div>
   {% if scheduler_on %}
-  <table class="table small">
+  <table class="table full">
+    <thead><tr><th>Job</th><th>Next run</th></tr></thead>
     {% for job, at in runs %}<tr><td>{{ job }}</td><td class="muted">{{ at.strftime('%a %d %b %H:%M') if at else '—' }}</td></tr>{% endfor %}
   </table>
-  {% else %}<p class="warn">Scheduler is off (WORKDIARY_NO_SCHEDULER=1). No reminders will be sent.</p>{% endif %}
+  {% else %}<p class="warn pad">Scheduler is off (WORKDIARY_NO_SCHEDULER=1). No reminders will be sent.</p>{% endif %}
 </section>
 
 <section class="sec">
-  <h2>Recent notifications</h2>
+  <div class="sec-head"><h2>Recent notifications</h2></div>
   {% if recent %}
-  <table class="table small">
+  <table class="table full">
     <thead><tr><th>When</th><th>Kind</th><th>Ref</th><th>Channels</th><th>Result</th></tr></thead>
     {% for r in recent %}
-      <tr><td class="nowrap">{{ r.sent_at }}</td><td>{{ r.kind }}</td><td>{{ r.ref }}</td><td>{{ r.channels or '—' }}</td>
+      <tr><td class="nowrap muted">{{ r.sent_at }}</td><td>{{ r.kind }}</td><td>{{ r.ref }}</td><td>{{ r.channels or '—' }}</td>
         <td class="{{ 'ok' if r.ok else 'warn' }}">{{ 'ok' if r.ok else 'failed' }}{% if r.error %}: {{ r.error }}{% endif %}</td></tr>
     {% endfor %}
   </table>
-  {% else %}<p class="empty">Nothing sent yet.</p>{% endif %}
+  {% else %}<p class="empty pad">Nothing sent yet.</p>{% endif %}
 </section>
 {% endblock %}

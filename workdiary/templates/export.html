@@ -1,23 +1,39 @@
 {% extends "base.html" %}
 {% block title %}Export · Work Diary{% endblock %}
 {% block content %}
-<h1>Export &amp; backup</h1>
+<div class="pagehead">
+  <h1>Export &amp; backup</h1>
+  <p class="muted">Take your data out, or keep a copy safe.</p>
+</div>
+
 <section class="sec">
-  <h2>Download</h2>
-  <p>
-    <a class="btn" href="/export/json">JSON (everything)</a>
-    <a class="btn" href="/export/csv">CSV (tasks)</a>
-  </p>
-  <form method="get" action="/export/md" class="row">
-    <label>From <input type="date" name="start"></label>
-    <label>To <input type="date" name="end"></label>
-    <button class="btn">Markdown diary</button>
-  </form>
+  <div class="sec-head"><h2>Download</h2></div>
+  <div class="sec-body">
+    <div class="field-row">
+      <div class="field-label">Everything</div>
+      <div class="field-ctl">
+        <a class="btn" href="/export/json">JSON — all data</a>
+        <a class="btn" href="/export/csv">CSV — tasks (Excel)</a>
+      </div>
+    </div>
+    <form method="get" action="/export/md" class="field-row">
+      <div class="field-label">Diary as Markdown</div>
+      <div class="field-ctl">
+        <label class="inline-label">From <input type="date" name="start"></label>
+        <label class="inline-label">To <input type="date" name="end"></label>
+        <button class="btn">Download diary</button>
+      </div>
+    </form>
+    <p class="muted small">Leave the dates empty for the whole diary.</p>
+  </div>
 </section>
+
 <section class="sec">
-  <h2>Backup</h2>
-  <p class="muted">A full copy of the database is saved to <code>data/backups/</code> every night at 23:30 (30 most recent kept).</p>
-  <form method="post" action="/backup"><button class="btn primary">Back up now &amp; download</button></form>
-  <p class="muted small">Restore: stop the server, copy a backup over <code>data/workdiary.db</code>, start the server.</p>
+  <div class="sec-head"><h2>Backup</h2></div>
+  <div class="sec-body">
+    <p>A full copy of the database is saved to <code>data/backups/</code> every night at 23:30. The 30 most recent are kept.</p>
+    <form method="post" action="/backup"><button class="btn primary">Back up now &amp; download</button></form>
+    <p class="muted small">To restore: stop the app, copy a backup over <code>data/workdiary.db</code>, start the app again.</p>
+  </div>
 </section>
 {% endblock %}
