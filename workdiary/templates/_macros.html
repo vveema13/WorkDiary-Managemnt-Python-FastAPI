@@ -1,0 +1,259 @@
+{#
+  Visual language (same everywhere)
+    priority : 3px stripe on the row's left (red high · amber medium · grey low) + small HIGH tag
+    status   : no pill = to do · blue "In progress" · red "Blocked" · green "Done"
+    waiting  : purple "⏳ Awaiting …" line under the task (work continues) · red "⛔ Blocked on …" (task stopped)
+    controls : ✓ circle on the left; ⏰ 📌 ⋯ on the right (faint until you hover the row)
+#}
+
+{% macro status_pill(t) -%}
+  {% if t.status == 'in_progress' %}<span class="pill st-progress">In progress</span>
+  {% elif t.status == 'waiting' %}<span class="pill st-blocked">Blocked</span>
+  {% elif t.status == 'done' %}<span class="pill st-done">Done</span>
+  {% elif t.status == 'dropped' %}<span class="pill st-dropped">Dropped</span>{% endif %}
+{%- endmacro %}
+
+{% macro prio_label(t) -%}
+  {% if t.priority == 'high' %}<span class="plabel high">HIGH</span>{% elif t.priority == 'low' %}<span class="plabel low">low</span>{% endif %}
+{%- endmacro %}
+
+{% macro hidden_next(here) %}<input type="hidden" name="next" value="{{ here }}">{% endmacro %}
+
+{% macro updates_block(t) -%}
+  {% if t.recent_updates %}
+    <ul class="upd-list">
+      {% for u in t.recent_updates %}<li class="{{ 'latest' if loop.first }}"><time>{{ u.at | when }}</time><span>{{ u.text }}</span></li>{% endfor %}
+    </ul>
+    {% if t.older_updates %}
+    <details class="older">
+      <summary>{{ t.older_updates | length }} older update{{ 's' if t.older_updates | length > 1 }}</summary>
+      <ul class="upd-list">{% for u in t.older_updates %}<li><time>{{ u.at | when }}</time><span>{{ u.text }}</span></li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+  {% endif %}
+{%- endmacro %}
+
+{# ⏰ popover: presets + custom + clear. Shows the time on the button when armed. #}
+{% macro remind_pop(t, here) -%}
+{% set armed = t.remind_at and not t.reminded_at %}
+<details class="pop-wrap">
+  <summary class="icon {{ 'on' if armed }}" title="{{ 'Reminder ' ~ (t.remind_at | when) ~ ' — click to change' if armed else 'Set a reminder' }}" aria-label="Reminder">⏰{% if armed %}<span class="rtime">{{ t.remind_at | when_short }}</span>{% endif %}</summary>
+  <div class="pop">
+    <div class="pop-title">Remind me</div>
+    <form method="post" action="/task/{{ t.id }}/remind" class="presets">{{ hidden_next(here) }}
+      <button class="btn small" name="when" value="30m">in 30 min</button>
+      <button class="btn small" name="when" value="1h">in 1 hour</button>
+      <button class="btn small" name="when" value="2h">in 2 hours</button>
+      <button class="btn small" name="when" value="14:00">2 PM</button>
+      <button class="btn small" name="when" value="17:00">5 PM</button>
+      <button class="btn small" name="when" value="tomorrow 10:00">Tomorrow 10 AM</button>
+    </form>
+    <form method="post" action="/task/{{ t.id }}/remind" class="inline-row">{{ hidden_next(here) }}
+      <input type="datetime-local" name="when" required value="{{ (t.remind_at or '').replace(' ', 'T') }}" aria-label="Custom time">
+      <button class="btn small primary">Set</button>
+    </form>
+    {% if t.remind_at %}
+    <form method="post" action="/task/{{ t.id }}/remind">{{ hidden_next(here) }}
+      <button class="btn ghost small" name="when" value="none">Clear reminder</button></form>
+    {% endif %}
+  </div>
+</details>
+{%- endmacro %}
+
+{# Add (cf = none) or edit (cf = a confirmation) "waiting for confirmation" details #}
+{% macro confirmation_form(t, here, cf=none) -%}
+<form method="post" action="{{ '/confirmation/%d' % cf.id if cf else '/task/%d/confirmations' % t.id }}" class="wform">
+  {{ hidden_next(here) }}
+  <label>What needs confirming?
+    <input name="what" value="{{ cf.what if cf else '' }}" placeholder="e.g. Which IVR selection goes to the BOT"></label>
+  <div class="two">
+    <label>Waiting on
+      <input name="waiting_on" value="{{ cf.waiting_on if cf else '' }}" list="wait-on-opts" placeholder="e.g. Ubona team"></label>
+    <label>Happens when
+      <input name="trigger_condition" value="{{ cf.trigger_condition if cf else '' }}" list="trigger-opts" placeholder="e.g. after UAT"></label>
+  </div>
+  <label>Follow up on <span class="muted">(optional — you'll get a nudge)</span>
+    <input type="date" name="follow_up_date" value="{{ cf.follow_up_date if cf and cf.follow_up_date else '' }}"></label>
+  <label class="check"><input type="checkbox" name="blocking" value="1" {{ 'checked' if cf and cf.blocking }}>
+    This <b>blocks</b> the task — I can't continue until it's confirmed</label>
+  <p class="muted small">Leave it unticked if you keep working on the task meanwhile — it stays on your plan.</p>
+  <button class="btn primary small">{{ 'Save' if cf else 'Add' }}</button>
+</form>
+{%- endmacro %}
+
+{# ✓ / Partly / ⋯ for one open confirmation #}
+{% macro confirmation_actions(cf, here, compact=false) -%}
+<div class="cactions">
+  <details class="pop-wrap">
+    <summary class="btn small confirm" title="It got confirmed">✓{{ '' if compact else ' Confirmed' }}</summary>
+    <div class="pop">
+      <form method="post" action="/confirmation/{{ cf.id }}/resolve">{{ hidden_next(here) }}
+        <div class="pop-title">What was confirmed? <span class="muted">(optional)</span></div>
+        <input name="answer" autocomplete="off" placeholder="e.g. Option 3 routes to BOT">
+        <button class="btn primary small">Mark confirmed</button>
+        {% if cf.blocking %}<p class="muted small">The task is unblocked and goes back on today's plan.</p>{% endif %}
+      </form>
+    </div>
+  </details>
+  <details class="pop-wrap">
+    <summary class="btn small ghost" title="Part of it got confirmed">Partly</summary>
+    <div class="pop">
+      <form method="post" action="/confirmation/{{ cf.id }}/partial">{{ hidden_next(here) }}
+        <div class="pop-title">Confirmed so far</div>
+        <input name="note" required autocomplete="off" placeholder="e.g. Options 1–2 confirmed">
+        <div class="pop-title">Still waiting for</div>
+        <input name="remaining" value="{{ cf.what }}" autocomplete="off">
+        <div class="pop-title">Next follow-up</div>
+        <input type="date" name="follow_up_date" value="{{ cf.follow_up_date or '' }}">
+        <button class="btn primary small">Save — keep waiting</button>
+      </form>
+    </div>
+  </details>
+  <details class="pop-wrap">
+    <summary class="icon" title="Edit / cancel" aria-label="Edit or cancel">⋯</summary>
+    <div class="pop wide">
+      <div class="pop-title">Edit what you're waiting for</div>
+      {{ confirmation_form(none, here, cf) }}
+      <div class="mi-sep"></div>
+      <form method="post" action="/confirmation/{{ cf.id }}/cancel">{{ hidden_next(here) }}
+        <button class="mi danger">✕&nbsp; Not needed any more</button></form>
+    </div>
+  </details>
+</div>
+{%- endmacro %}
+
+{# Under a task: one line per open confirmation #}
+{% macro confirm_lines(t, here) -%}
+  {% for cf in t.confirms %}
+  <div class="cline {{ 'blocking' if cf.blocking }} {{ 'fu-due' if cf.follow_up_date and cf.follow_up_date <= today_iso() }}">
+    <span class="ctext"><b>{{ '⛔ Blocked on' if cf.blocking else '⏳ Awaiting' }}:</b> {{ cf.what or 'confirmation' }}
+      {%- if cf.waiting_on %} <span class="cmeta">· {{ cf.waiting_on }}</span>{% endif %}
+      {%- if cf.trigger_condition %} <span class="cmeta">· {{ cf.trigger_condition }}</span>{% endif %}
+      {%- if cf.follow_up_date %} <span class="cmeta fu">· 🔔 {{ cf.follow_up_date | short }}</span>{% endif %}</span>
+    {{ confirmation_actions(cf, here, compact=true) }}
+  </div>
+  {% endfor %}
+{%- endmacro %}
+
+{# ⋯ menu for an open task: everything except done / reminder / pin #}
+{% macro task_menu(t, here) -%}
+<details class="pop-wrap">
+  <summary class="icon" title="More actions" aria-label="More actions">⋯</summary>
+  <div class="pop menu">
+    {% if t.status in ('pending', 'in_progress') %}
+    <form method="post" action="/task/{{ t.id }}/status">{{ hidden_next(here) }}
+      {% if t.status == 'pending' %}<button class="mi" name="status" value="in_progress">▶&nbsp; Start working</button>
+      {% else %}<button class="mi" name="status" value="pending">⏸&nbsp; Pause (back to to-do)</button>{% endif %}
+    </form>
+    {% endif %}
+    <details class="sub">
+      <summary class="mi">⏳&nbsp; Waiting for a confirmation…</summary>
+      {{ confirmation_form(t, here) }}
+    </details>
+    <div class="mi-label">Move to</div>
+    <form method="post" action="/task/{{ t.id }}/move" class="mrow">{{ hidden_next(here) }}
+      {% if t.plan_date != today_iso() %}<button class="btn small" name="to" value="today">Today</button>{% endif %}
+      <button class="btn small" name="to" value="tomorrow">Tomorrow</button>
+      <button class="btn small" name="to" value="mon">Next Mon</button>
+    </form>
+    <form method="post" action="/task/{{ t.id }}/move" class="inline-row">{{ hidden_next(here) }}
+      <input type="date" name="to" required aria-label="Move to date">
+      <button class="btn small">Move</button>
+    </form>
+    <div class="mi-sep"></div>
+    <a class="mi" href="/task/{{ t.id }}?next={{ here | urlencode }}">✎&nbsp; Edit details &amp; history</a>
+    <form method="post" action="/task/{{ t.id }}/status">{{ hidden_next(here) }}
+      <button class="mi danger" name="status" value="dropped">✕&nbsp; Drop (won't do)</button>
+    </form>
+  </div>
+</details>
+{%- endmacro %}
+
+{% macro task_row(t, ctx, here) -%}
+{% set live = t.status in ('pending', 'in_progress', 'waiting') %}
+<li class="task p-{{ t.priority }} st-{{ t.status }} {{ 'is-pinned' if t.pinned and live }}" id="t{{ t.id }}">
+  <form method="post" action="/task/{{ t.id }}/status" class="chkf">{{ hidden_next(here) }}
+    {% if t.status == 'done' %}<button class="chk on" name="status" value="pending" title="Mark not done" aria-label="Mark not done">✓</button>
+    {% elif t.status == 'dropped' %}<button class="chk" name="status" value="pending" title="Reopen" aria-label="Reopen">↺</button>
+    {% else %}<button class="chk" name="status" value="done" title="Mark done" aria-label="Mark done">✓</button>{% endif %}
+  </form>
+  <div class="body">
+    <div class="tline">
+      <a class="title" href="/task/{{ t.id }}?next={{ here | urlencode }}">{{ t.title }}</a>
+      {{ prio_label(t) }}
+      {{ status_pill(t) }}
+    </div>
+    {% set meta_bits %}
+      {% if t.due_date %}<span class="due {{ 'late' if live and t.due_date < today_iso() else ('today' if live and t.due_date == today_iso() else '') }}">due {{ t.due_date | short }}</span>{% endif %}
+      {% if ctx == 'carried' %}<span class="m-warn">{{ age(t.plan_date) }}</span>{% endif %}
+      {% if ctx in ('upcoming', 'search') %}<span>{{ t.plan_date | short }}</span>{% endif %}
+      {% if t.carry_count %}<span class="m-warn" title="Times carried forward">↩ {{ t.carry_count }}×</span>{% endif %}
+      {% if t.source == 'unplanned' %}<span>⚡ came up</span>{% endif %}
+      {% if t.moved_to %}<span>→ {{ t.moved_to | short }}</span>{% endif %}
+      {% if t.status == 'done' and t.completed_at and ctx != 'done' %}<span>done {{ t.completed_at | short }}</span>{% endif %}
+      {% for tag in t.tags.split(',') if tag %}<a class="tag" href="/search?q=%23{{ tag }}">#{{ tag }}</a>{% endfor %}
+    {% endset %}
+    {% if meta_bits | trim %}<div class="meta">{{ meta_bits }}</div>{% endif %}
+    {% if live %}{{ confirm_lines(t, here) }}{% endif %}
+    {% if t.next_step and live %}<div class="next-line">➜ {{ t.next_step }}</div>{% endif %}
+    {% if t.description %}<div class="desc">{{ t.description }}</div>{% endif %}
+    {{ updates_block(t) }}
+    {% if live %}
+      <details class="add-update">
+        <summary>+ Add update</summary>
+        <form method="post" action="/task/{{ t.id }}/update">{{ hidden_next(here) }}
+          <input name="text" required autocomplete="off" placeholder="What's the latest? Enter to save" aria-label="Update text">
+        </form>
+      </details>
+    {% endif %}
+  </div>
+  {% if live %}
+  <div class="actions">
+    {% if ctx == 'carried' %}
+      <form method="post" action="/task/{{ t.id }}/move">{{ hidden_next(here) }}<input type="hidden" name="to" value="today">
+        <button class="btn small to-today" title="Move into today's plan">→ Today</button></form>
+    {% endif %}
+    {{ remind_pop(t, here) }}
+    <form method="post" action="/task/{{ t.id }}/pin">{{ hidden_next(here) }}
+      <button class="icon {{ 'on' if t.pinned }}" name="pinned" value="{{ '0' if t.pinned else '1' }}"
+              title="{{ 'Pinned — click to unpin' if t.pinned else 'Pin: keep it on Today until done' }}" aria-label="Pin">📌</button>
+    </form>
+    {{ task_menu(t, here) }}
+  </div>
+  {% endif %}
+</li>
+{%- endmacro %}
+
+{# Card for one open confirmation (side panel + /waiting page) #}
+{% macro waiting_card(x, here) -%}
+<li class="wcard p-{{ x.priority }} {{ 'fu-due' if x.followup_due }} {{ 'stale' if x.stale }} {{ 'blocking' if x.blocking }}" id="c{{ x.id }}">
+  <a class="wtitle" href="/task/{{ x.task_id }}?next={{ here | urlencode }}">{{ x.title }}</a>
+  <div class="wwhat">{{ x.what or 'Confirmation (no details yet)' }}</div>
+  <div class="wmeta">
+    {% if x.blocking %}<span class="pill st-blocked">Blocked</span>{% endif %}
+    {% if x.waiting_on %}<span>{{ x.waiting_on }}</span>{% endif %}
+    {% if x.trigger_condition %}<span>{{ x.trigger_condition }}</span>{% endif %}
+    <span title="Waiting since {{ x.created_at | when }}">{{ 'since today' if x.waiting_days == 0 else ('1 day' if x.waiting_days == 1 else '%d days' % x.waiting_days) }}</span>
+    {% if x.followup_due %}<span class="fu">🔔 follow up now</span>
+    {% elif x.follow_up_date %}<span>🔔 {{ x.follow_up_date | short }}</span>{% endif %}
+    {% if x.stale %}<span class="quiet" title="No update for {{ x.idle_days }} days">quiet {{ x.idle_days }}d</span>{% endif %}
+  </div>
+  {{ confirmation_actions(x, here) }}
+</li>
+{%- endmacro %}
+
+{#
+  section(title, items, ctx, here, empty, cls, sid, fold)
+  fold: none = always open · 'open' / 'closed' = collapsible
+#}
+{% macro section(title, items, ctx, here, empty='', cls='', sid='', fold=none) -%}
+{% if items or empty %}
+<section class="sec {{ cls }}" {% if sid %}id="{{ sid }}"{% endif %}>
+  {% if fold %}<details {{ 'open' if fold == 'open' }}><summary class="sec-head"><h2>{{ title }}<span class="count">{{ items | length }}</span></h2></summary>
+  {% else %}<div class="sec-head"><h2>{{ title }}<span class="count">{{ items | length }}</span></h2>{{ caller() if caller is defined else '' }}</div>{% endif %}
+  {% if items %}<ul class="tasks">{% for t in items %}{{ task_row(t, ctx, here) }}{% endfor %}</ul>
+  {% else %}<p class="empty">{{ empty }}</p>{% endif %}
+  {% if fold %}</details>{% endif %}
+</section>
+{% endif %}
+{%- endmacro %}

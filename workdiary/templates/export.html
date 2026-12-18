@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Export · Work Diary{% endblock %}
+{% block content %}
+<h1>Export &amp; backup</h1>
+<section class="sec">
+  <h2>Download</h2>
+  <p>
+    <a class="btn" href="/export/json">JSON (everything)</a>
+    <a class="btn" href="/export/csv">CSV (tasks)</a>
+  </p>
+  <form method="get" action="/export/md" class="row">
+    <label>From <input type="date" name="start"></label>
+    <label>To <input type="date" name="end"></label>
+    <button class="btn">Markdown diary</button>
+  </form>
+</section>
+<section class="sec">
+  <h2>Backup</h2>
+  <p class="muted">A full copy of the database is saved to <code>data/backups/</code> every night at 23:30 (30 most recent kept).</p>
+  <form method="post" action="/backup"><button class="btn primary">Back up now &amp; download</button></form>
+  <p class="muted small">Restore: stop the server, copy a backup over <code>data/workdiary.db</code>, start the server.</p>
+</section>
+{% endblock %}

@@ -1,0 +1,16 @@
+"""Paths and environment. Secrets come from .env; user preferences live in the DB settings table."""
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+DATA_DIR = Path(os.getenv("WORKDIARY_DATA", str(BASE_DIR / "data"))).expanduser()
+DB_PATH = DATA_DIR / "workdiary.db"
+BACKUP_DIR = DATA_DIR / "backups"
+
+HOST = os.getenv("WORKDIARY_HOST", "127.0.0.1")
+PORT = int(os.getenv("WORKDIARY_PORT", "8765"))
+BASE_URL = os.getenv("WORKDIARY_URL", f"http://localhost:{PORT}")

@@ -1,0 +1,268 @@
+"""SQLite storage: schema, connections, settings."""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Iterator
+
+from . import config
+
+TASKS_DDL = """
+CREATE TABLE IF NOT EXISTS tasks (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  title         TEXT NOT NULL,
+  description   TEXT NOT NULL DEFAULT '',
+  priority      TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('high','medium','low')),
+  status        TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending','in_progress','waiting','done','dropped')),
+  tags          TEXT NOT NULL DEFAULT '',           -- comma-separated, lowercase, sorted
+  source        TEXT NOT NULL DEFAULT 'planned' CHECK (source IN ('planned','unplanned')),
+  plan_date     TEXT NOT NULL,                      -- YYYY-MM-DD: the day the task currently sits on
+  original_date TEXT NOT NULL,                      -- first day it was planned for
+  carry_count   INTEGER NOT NULL DEFAULT 0,         -- times moved to a later day
+  pinned        INTEGER NOT NULL DEFAULT 0,         -- 1 = always at the top of Today until done
+  due_date      TEXT,                               -- YYYY-MM-DD (optional)
+  remind_at     TEXT,                               -- 'YYYY-MM-DD HH:MM' local (optional)
+  reminded_at   TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  completed_at  TEXT,
+  next_step     TEXT NOT NULL DEFAULT ''            -- the very next action (shown under the task)
+);
+"""
+# status 'waiting' = the task is BLOCKED until an open blocking confirmation is resolved.
+# A task that just has something pending confirmation keeps its normal status (see `confirmations`).
+
+SCHEMA = TASKS_DDL + """
+CREATE INDEX IF NOT EXISTS idx_tasks_plan ON tasks(plan_date, status);
+CREATE INDEX IF NOT EXISTS idx_tasks_due  ON tasks(due_date, status);
+
+-- Audit trail: lets past days show what was moved out of them, and feeds stats.
+CREATE TABLE IF NOT EXISTS task_events (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id   INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  at        TEXT NOT NULL,
+  kind      TEXT NOT NULL,   -- created|rolled|rescheduled|pending|in_progress|done|dropped
+  from_date TEXT,
+  to_date   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_task ON task_events(task_id);
+CREATE INDEX IF NOT EXISTS idx_events_from ON task_events(from_date);
+
+-- Progress updates on a task (newest one is shown under the task).
+CREATE TABLE IF NOT EXISTS task_updates (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  at      TEXT NOT NULL,
+  text    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_updates_task ON task_updates(task_id, id);
+
+-- Things a task is waiting to have confirmed by someone else. A task can have several.
+-- blocking = 0: work continues, this is just tracked · blocking = 1: the task is blocked (status 'waiting').
+CREATE TABLE IF NOT EXISTS confirmations (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id           INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  what              TEXT NOT NULL DEFAULT '',     -- what exactly needs confirming
+  waiting_on        TEXT NOT NULL DEFAULT '',     -- who / what
+  trigger_condition TEXT NOT NULL DEFAULT '',     -- e.g. 'after UAT', 'after pilot'
+  follow_up_date    TEXT,                         -- YYYY-MM-DD: chase it from this day
+  blocking          INTEGER NOT NULL DEFAULT 0,
+  status            TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','confirmed','cancelled')),
+  answer            TEXT NOT NULL DEFAULT '',     -- what was confirmed
+  created_at        TEXT NOT NULL,
+  resolved_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_conf_task ON confirmations(task_id, status);
+
+-- Free-text diary per day.
+CREATE TABLE IF NOT EXISTS day_entries (
+  date       TEXT PRIMARY KEY,
+  notes      TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+-- Every notification attempt; ok=1 rows also de-duplicate (never send the same digest twice).
+CREATE TABLE IF NOT EXISTS reminder_log (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind     TEXT NOT NULL,          -- morning|eod|due|task|test
+  ref      TEXT NOT NULL,          -- e.g. '2026-12-18' or '12:2026-12-18'
+  sent_at  TEXT NOT NULL,
+  channels TEXT NOT NULL DEFAULT '',
+  ok       INTEGER NOT NULL,
+  error    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_rlog ON reminder_log(kind, ref, ok);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+"""
+
+DEFAULT_SETTINGS: dict[str, str] = {
+    "notify_email": "0",
+    "notify_teams": "0",
+    "notify_macos": "1",
+    "morning_time": "09:00",
+    "eod_time": "18:00",
+    "due_alert_time": "11:00",
+    "workdays": "mon,tue,wed,thu,fri",
+    # Quick captures before this time count as "planned"; after it, as "came up today".
+    "plan_cutoff": "11:00",
+    # How many recent progress updates to show under each task (the rest expand on click).
+    "updates_shown": "3",
+    # A waiting item with no movement for this many days is flagged "stale".
+    "waiting_stale_days": "14",
+}
+
+# Columns added after the first release: (table, column, DDL). Applied to existing databases on startup.
+MIGRATIONS = [
+    ("tasks", "pinned", "ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
+]
+
+
+def connect() -> sqlite3.Connection:
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(config.DB_PATH, timeout=10, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+@contextmanager
+def get_db() -> Iterator[sqlite3.Connection]:
+    conn = connect()
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _tasks_needs_rebuild() -> bool:
+    """True for databases created before the 'waiting' status existed.
+
+    SQLite can't ALTER a CHECK constraint, so those need the tasks table rebuilt (see _rebuild_tasks)."""
+    with get_db() as c:
+        r = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone()
+    return bool(r) and "'waiting'" not in r["sql"]
+
+
+def _backup_before_migration() -> Path:
+    config.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    dest = config.BACKUP_DIR / f"premigration-{datetime.now():%Y%m%d-%H%M%S}.db"  # not pruned by nightly job
+    src, dst = connect(), sqlite3.connect(dest)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    return dest
+
+
+def _rebuild_tasks() -> None:
+    """Standard SQLite table rebuild: new table → copy rows → drop old → rename. All-or-nothing.
+
+    Foreign keys are switched off for the swap, otherwise DROP TABLE would cascade-delete task_events and
+    task_updates. Columns the old table lacks get their defaults."""
+    _backup_before_migration()
+    conn = connect()
+    conn.isolation_level = None  # we manage the transaction ourselves
+    try:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DROP TABLE IF EXISTS tasks_new")
+            conn.execute(TASKS_DDL.replace("CREATE TABLE IF NOT EXISTS tasks", "CREATE TABLE tasks_new"))
+            old_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)")}
+            new_cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks_new)")]
+            cols = ", ".join(c for c in new_cols if c in old_cols)
+            conn.execute(f"INSERT INTO tasks_new ({cols}) SELECT {cols} FROM tasks")
+            n_old = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+            n_new = conn.execute("SELECT COUNT(*) FROM tasks_new").fetchone()[0]
+            if n_old != n_new:
+                raise RuntimeError(f"Migration copied {n_new} of {n_old} tasks")
+            conn.execute("DROP TABLE tasks")
+            conn.execute("ALTER TABLE tasks_new RENAME TO tasks")
+            if conn.execute("PRAGMA foreign_key_check").fetchall():
+                raise RuntimeError("Migration broke task references")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.close()
+
+
+_OLD_WAITING_COLUMNS = ("waiting_reason", "waiting_on", "trigger_condition", "follow_up_date",
+                        "waiting_since", "confirmed_at", "confirmation_note")
+
+
+def _migrate_waiting_columns() -> None:
+    """v3 → v4: waiting details moved from columns on `tasks` to the `confirmations` table.
+
+    Old 'waiting' tasks become an open, NON-blocking confirmation and go back to in progress: the old
+    model wrongly took the whole task off the day when only one part was awaiting confirmation."""
+    with get_db() as c:
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(tasks)")}
+    if "waiting_reason" not in cols:
+        return
+    _backup_before_migration()
+    with get_db() as c:
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for t in c.execute("SELECT * FROM tasks WHERE status = 'waiting' OR confirmed_at IS NOT NULL").fetchall():
+            if t["status"] == "waiting":
+                c.execute("INSERT INTO confirmations(task_id, what, waiting_on, trigger_condition, follow_up_date, "
+                          "blocking, status, created_at) VALUES (?,?,?,?,?,0,'open',?)",
+                          (t["id"], t["waiting_reason"], t["waiting_on"], t["trigger_condition"], t["follow_up_date"],
+                           t["waiting_since"] or t["updated_at"]))
+                c.execute("UPDATE tasks SET status = 'in_progress', updated_at = ? WHERE id = ?", (now, t["id"]))
+            else:
+                c.execute("INSERT INTO confirmations(task_id, what, waiting_on, trigger_condition, blocking, status, "
+                          "answer, created_at, resolved_at) VALUES (?,?,?,?,1,'confirmed',?,?,?)",
+                          (t["id"], t["waiting_reason"], t["waiting_on"], t["trigger_condition"],
+                           t["confirmation_note"], t["waiting_since"] or t["confirmed_at"], t["confirmed_at"]))
+        for col in _OLD_WAITING_COLUMNS:
+            if col in cols:
+                c.execute(f"ALTER TABLE tasks DROP COLUMN {col}")
+
+
+def init_db() -> None:
+    if _tasks_needs_rebuild():
+        _rebuild_tasks()
+    with get_db() as c:
+        existing = {r["name"] for r in c.execute("PRAGMA table_info(tasks)")}
+        if existing:  # add any later columns before the schema's indexes reference them
+            for table, column, ddl in MIGRATIONS:
+                if table == "tasks" and column not in existing:
+                    c.execute(ddl)
+        c.executescript(SCHEMA)
+        c.executemany(
+            "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", DEFAULT_SETTINGS.items()
+        )
+    _migrate_waiting_columns()
+
+
+def get_settings(c: sqlite3.Connection) -> dict[str, str]:
+    s = dict(DEFAULT_SETTINGS)
+    s.update({r["key"]: r["value"] for r in c.execute("SELECT key, value FROM settings")})
+    return s
+
+
+def set_settings(c: sqlite3.Connection, values: dict[str, str]) -> None:
+    unknown = set(values) - set(DEFAULT_SETTINGS)
+    if unknown:
+        raise ValueError(f"Unknown setting(s): {', '.join(sorted(unknown))}")
+    c.executemany(
+        "INSERT INTO settings(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        values.items(),
+    )

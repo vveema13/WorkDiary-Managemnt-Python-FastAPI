@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Work Diary{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📓</text></svg>">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">📓 Work Diary</a>
+  <nav>
+    {% set path = request.url.path %}
+    <a href="/" class="{{ 'on' if path == '/' }}">Today</a>
+    <a href="/waiting" class="{{ 'on' if path == '/waiting' }}">Waiting{% if nav_waiting %} <span class="navcount {{ 'alert' if nav_followups }}"
+       title="{{ nav_waiting }} open · {{ nav_followups }} follow-up(s) due">{{ nav_waiting }}</span>{% endif %}</a>
+    <a href="/history" class="{{ 'on' if path == '/history' }}">History</a>
+    <a href="/review" class="{{ 'on' if path == '/review' }}">Review</a>
+    <a href="/export" class="{{ 'on' if path == '/export' }}">Export</a>
+    <a href="/settings" class="{{ 'on' if path == '/settings' }}">Settings</a>
+  </nav>
+  <form class="search" action="/search" method="get">
+    <input type="search" name="q" placeholder="Search tasks, #tags, notes…" value="{{ q or '' }}">
+  </form>
+</header>
+{# Autocomplete for the "waiting for confirmation" form #}
+<datalist id="wait-on-opts">{% for o in wait_on_opts or [] %}<option value="{{ o }}">{% endfor %}</datalist>
+<datalist id="trigger-opts">
+  <option value="after UAT"><option value="after pilot"><option value="after go-live"><option value="after sign-off">
+  <option value="after their reply"><option value="after release"><option value="after the meeting">
+</datalist>
+{% if msg %}
+<div class="toast {{ 'warn' if msg.startswith('⚠') }}" role="status" id="toast">
+  <span>{{ msg }}</span>
+  <button type="button" class="toast-x" aria-label="Dismiss" title="Dismiss">×</button>
+</div>
+{% endif %}
+<main>
+  {% block content %}{% endblock %}
+</main>
+<script>
+  // "/" focuses quick capture (or search when there's no capture box).
+  document.addEventListener('keydown', e => {
+    if (e.key !== '/' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    const el = document.getElementById('capture') || document.querySelector('.search input');
+    if (el) { e.preventDefault(); el.focus(); }
+  });
+  // Opening "+ update" puts the cursor straight in the box.
+  document.addEventListener('toggle', e => {
+    if (e.target.classList?.contains('add-update') && e.target.open) e.target.querySelector('input')?.focus();
+  }, true);
+  // Popovers (⏰ reminder, ⏳ wait, ✓ confirm, ◐ partial…): one open at a time; click outside or Esc closes;
+  // the first text field gets focus.
+  const closePops = except => document.querySelectorAll('details.pop-wrap[open]')
+    .forEach(d => { if (d !== except) d.open = false; });
+  // Keep an open popover fully on screen (side panel, narrow windows, phones).
+  const fit = pop => {
+    pop.style.transform = ''; pop.classList.remove('up');
+    // open upward when there's no room below but there is above
+    let r = pop.getBoundingClientRect();
+    const below = innerHeight - r.top, above = pop.parentElement.getBoundingClientRect().top;
+    if (r.bottom > innerHeight - 8 && above > below && above > r.height + 8) pop.classList.add('up');
+    r = pop.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth, m = 8;
+    let dx = 0;
+    if (r.right > vw - m) dx = vw - m - r.right;
+    if (r.left + dx < m) dx = m - r.left;
+    if (dx) pop.style.transform = `translateX(${Math.round(dx)}px)`;
+  };
+  document.addEventListener('toggle', e => {
+    const d = e.target;
+    if (d.classList?.contains('sub') && d.open) { const p = d.closest('.pop'); if (p) fit(p); }
+    if (!d.classList?.contains('pop-wrap') || !d.open) return;
+    closePops(d);
+    const pop = d.querySelector(':scope > .pop');
+    if (pop) fit(pop);
+    pop?.querySelector('input:not([type=hidden]):not([type=date]):not([type=datetime-local]):not([type=checkbox])')
+      ?.focus({preventScroll: true});
+  }, true);
+  addEventListener('resize', () => document.querySelectorAll('details.pop-wrap[open] > .pop').forEach(fit));
+  document.addEventListener('click', e => { if (!e.target.closest('details.pop-wrap')) closePops(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closePops(); });
+  // Toast: floats over the page (takes no space), × closes it, auto-closes after 5 s (warnings stay
+  // until closed). The ?msg= is removed from the address bar so a refresh doesn't show it again.
+  const toast = document.getElementById('toast');
+  if (toast) {
+    const url = new URL(location.href);
+    if (url.searchParams.has('msg')) { url.searchParams.delete('msg'); history.replaceState(null, '', url); }
+    const close = () => { toast.classList.add('out'); setTimeout(() => toast.remove(), 250); };
+    toast.querySelector('.toast-x').addEventListener('click', close);
+    if (!toast.classList.contains('warn')) setTimeout(close, 5000);
+  }
+  // After a form post the page reloads; put the user back where they were (not at the top).
+  document.addEventListener('submit', () => sessionStorage.setItem('wd-scroll', location.pathname + '|' + scrollY));
+  const saved = (sessionStorage.getItem('wd-scroll') || '').split('|');
+  sessionStorage.removeItem('wd-scroll');
+  const restoring = saved[0] === location.pathname && !location.hash && +saved[1] > 0;
+  const cap = document.getElementById('capture');
+  if (restoring) {
+    document.documentElement.style.scrollBehavior = 'auto';
+    scrollTo(0, +saved[1]);
+    addEventListener('load', () => scrollTo(0, +saved[1]));
+  } else if (cap && cap.dataset.autofocus !== undefined) {
+    cap.focus({preventScroll: true});   // ready to type, without jumping the page
+  }
+</script>
+</body>
+</html>

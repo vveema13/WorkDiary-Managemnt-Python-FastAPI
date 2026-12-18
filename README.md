@@ -1,2 +1,233 @@
-# WorkDiary-Managemnt-Python-FastAPI
-Personal work diary &amp; task manager — daily planning, carry-forward of pending work, mid-day quick capture, pinned/blocked items, and email/Teams reminders.
+# 📓 Work Diary
+
+A personal, local-first work diary and task tracker. You plan the day, pending work carries forward, you quick-capture
+what comes up, and it sends reminders by **email**, **Microsoft Teams** and **macOS notifications**.
+
+```
+wd add 'Prod: payment webhook failing !high #incident @16:30'
+```
+
+---
+
+## A. Stack & architecture
+
+| Layer | Choice | Why |
+|---|---|---|
+| Language | **Python 3.10+** | Batteries included (`smtplib`, `sqlite3`, `csv`, `json`), easy to maintain |
+| Web | **FastAPI + Jinja2**, plain HTML forms | Server-rendered pages: no JS build, no node_modules. Works offline |
+| DB | **SQLite** (one file, WAL mode) | Zero setup, easy to back up, safe for the CLI and the server to share |
+| CLI | **Typer** (`wd`) | One-line capture from any terminal |
+| Scheduler | **APScheduler** (inside the server process) | Cron-style triggers, misfire handling, reschedules live when settings change |
+| Always-on | **macOS LaunchAgent** | Starts at login, restarts on crash, no Docker |
+| Notifications | `smtplib` / Teams Workflows webhook / `osascript` | All free, with no SDKs |
+
+```
+             ┌───────────── wd serve (one process, started by launchd) ─────────────┐
+ Browser ───▶│  FastAPI (web.py) ──┐                                               │
+             │                     ├──▶ tasks.py (core logic) ──▶ SQLite data/*.db │
+ Terminal ──▶│  wd CLI (cli.py) ───┘          ▲                                    │
+  (separate  │                                │                                    │
+  process)   │  APScheduler (scheduler.py) ───┘                                    │
+             │   ├ 09:00 morning digest ─┐                                         │
+             │   ├ 11:00 due/overdue     ├─▶ digest.py (build) ─▶ notify.py (send) │
+             │   ├ 18:00 end of day      │       ├─ Email: SMTP or Power Automate  │
+             │   ├ every 1 min task ⏰ ──┘       ├─ Teams: Workflows webhook       │
+             │   └ 23:30 nightly backup          └─ macOS: osascript               │
+             └─────────────────────────────────────────────────────────────────────┘
+```
+
+**How the reminders stay reliable**
+
+- Every send goes into `reminder_log`. A digest that already went out today is never sent again, even after a restart or a catch-up run.
+- **Sleep:** jobs have a 3-hour misfire grace. If your Mac sleeps at 9:00 and wakes at 10:30, the morning digest still goes out.
+- **Reboot:** on startup, `catch_up()` sends any digest whose time passed in the last 3 hours and that hasn't gone out yet.
+- **Channel failures:** each channel fails on its own, so a broken SMTP login doesn't block Teams. A failed digest isn't marked as sent, so a later run tries it again.
+- **Per-task reminders:** a task is marked reminded *before* sending, so a failing channel can't fire it again every minute.
+
+## B. Data model
+
+```
+tasks          id, title, description, priority(high|medium|low), status(pending|in_progress|done|dropped),
+               tags (csv), source(planned|unplanned = "came up"), plan_date (the day it sits on),
+               original_date, carry_count, due_date, remind_at, reminded_at,
+               created_at, updated_at, completed_at
+task_events    id, task_id, at, kind(created|rolled|rescheduled|pending|in_progress|done|dropped), from_date, to_date
+task_updates   id, task_id, at, text        ← progress log; the newest is shown under the task
+day_entries    date (PK), notes, updated_at        ← the free-text diary for each day
+reminder_log   id, kind(morning|eod|due|task|test), ref, sent_at, channels, ok, error
+settings       key, value   (notify_email/teams/macos, morning_time, eod_time, due_alert_time, workdays, plan_cutoff)
+```
+
+The model rests on one idea: **a task sits on exactly one day (`plan_date`)**. Carry-forward moves it to a later day
+(`carry_count += 1`) and records a `task_events` row. That means:
+
+- **Today's view** has four groups. *Overdue* is open with `due_date < today`. *Pending from earlier* is open with `plan_date < today`. *Today's plan* is `plan_date = today`. *Done today* is `completed_at = today`.
+- **Past days stay honest.** They show what was done that day, what was left open, and what was carried forward (from `task_events`).
+
+Secrets (SMTP password, webhook URLs) stay in `.env`. They never go in the DB.
+
+## C. Build plan
+
+| Phase | Scope | Status |
+|---|---|---|
+| **1. MVP** | Daily plan, add/edit/complete, priorities/tags/due dates, quick capture (web and CLI) with inline syntax, "came up today", carry-forward (roll one or all, reschedule, drop), diary notes | ✅ built |
+| **2. Reminders** | Morning digest, EOD summary, due/overdue alerts, per-task remind-at. Email (SMTP or webhook), Teams, macOS. Configurable times and workdays, dedupe, catch-up, launchd | ✅ built |
+| **3. Review & data** | History, search (text and `#tag`), weekly/monthly review, JSON/CSV/Markdown export, nightly backups | ✅ built |
+| Later (optional) | Recurring tasks · global hotkey capture (Raycast/Alfred calling `wd add`) · Teams/Outlook via Microsoft Graph · menu-bar app | ideas |
+
+## D. Notification setup
+
+### Microsoft Teams (recommended, works with any M365 account)
+The old "Incoming Webhook" connectors are being retired. Use **Workflows**:
+
+1. In Teams, open the channel (or a chat) → **⋯** → **Workflows**.
+2. Pick **"Post to a channel when a webhook request is received"** (or *"Send webhook alerts to a chat"*).
+3. Name it, choose the team/channel, then **Add workflow** → copy the URL.
+4. Put it in `.env` as `TEAMS_WEBHOOK_URL=...`, restart, and tick **Teams** in Settings → **Send test**.
+
+Messages arrive as Adaptive Cards (title, summary, one section per group).
+
+### Email: option 1, Office 365 SMTP
+```
+EMAIL_TRANSPORT=smtp
+SMTP_HOST=smtp.office365.com
+SMTP_PORT=587
+SMTP_USER=you@company.com
+SMTP_PASSWORD=...
+EMAIL_FROM=you@company.com
+EMAIL_TO=you@company.com
+```
+⚠️ Many tenants **turn off SMTP AUTH**, and Microsoft is retiring basic-auth SMTP for Exchange Online. If **Send test**
+fails with `535 5.7.139` / `5.7.3 Authentication unsuccessful`, ask IT to enable *Authenticated SMTP* for your mailbox,
+or use option 2.
+
+### Email: option 2, Power Automate "send mail for me" (no SMTP needed)
+Set `EMAIL_TRANSPORT=webhook`. The app then POSTs JSON `{to, subject, html, text}` to `EMAIL_WEBHOOK_URL`.
+
+1. In Power Automate, create an **Instant cloud flow** with an HTTP trigger. Use *"When an HTTP request is received"* if your licence has it; if not, use the Teams Workflows *"When a Teams webhook request is received"* trigger.
+2. Add the action **Office 365 Outlook → Send an email (V2)**. Set To = `triggerBody()?['to']`, Subject = `triggerBody()?['subject']`, Body = `triggerBody()?['html']`.
+3. Save, then copy the trigger URL into `EMAIL_WEBHOOK_URL`.
+
+The mail is sent from your own mailbox, with no SMTP and no password in `.env`.
+
+### Email: option 3, any other SMTP (Gmail App Password, Brevo/Mailjet free tier…)
+Change `SMTP_HOST`/`SMTP_PORT`/user/password. Port 465 uses implicit SSL; anything else uses STARTTLS.
+
+### macOS notifications
+On by default, with no setup. They show up as coming from "Script Editor". If they don't appear, enable notifications
+for it in **System Settings → Notifications**.
+
+*(Not built in: Microsoft Graph `sendMail` / Teams chat API. They need an Entra app registration and admin consent, which is too heavy for a personal tool.)*
+
+## E. Code map
+
+```
+workdiary/
+  config.py      paths, .env loading
+  db.py          schema, connections, settings
+  tasks.py       ★ core: capture parsing, CRUD, carry-forward, day views, search, stats
+  digest.py      builds morning / EOD / due / per-task messages (channel-agnostic)
+  notify.py      renders + sends: email (SMTP/webhook), Teams Adaptive Card, macOS
+  scheduler.py   jobs, dedupe log, catch-up, APScheduler wiring
+  export.py      JSON / CSV / Markdown export, SQLite backup
+  web.py         FastAPI routes
+  cli.py         `wd` command
+  templates/, static/   HTML + CSS
+scripts/setup.sh, scripts/install-launchd.sh
+tests/           pytest (core logic, scheduler dedupe, web routes)
+```
+
+## Waiting for confirmation
+Often only **one part** of a task waits on someone else (for example "which IVR selection goes to the BOT, after UAT") while you keep working on the rest. On the task, open **⋯ → Waiting for a confirmation…** (or run `wd wait`), then fill in **what** needs confirming, **who** it's waiting on, **when** it should happen and an optional **follow-up date**.
+- **Default: work continues.** The task keeps its status and stays on Today's plan, with a purple **⏳ Awaiting: …** line under it. The item also shows in the **Awaiting confirmation** panel on the right.
+- **Tick "This blocks the task"** only when you really can't continue. The task then moves to **Blocked until confirmed** (red). It isn't carried forward, and it comes back to Today, in progress, when the last blocking item is confirmed.
+- A task can wait on several things. Each one has its own **✓ Confirmed** (with an optional answer), **Partly** (log what's confirmed, narrow down what's left) and **⋯** (edit, or "not needed any more").
+- When a follow-up date is due you get one alert per day, the card turns red, and the Waiting count in the header turns red. An item quiet for 14 days is flagged "quiet" (change the number in Settings). **Waiting** in the top menu groups everything by person.
+
+## F. Setup & usage
+
+### Install (once)
+```bash
+cd ~/Projects/workdiary
+./scripts/setup.sh                       # venv + install + .env + database
+echo 'export PATH="$HOME/Projects/workdiary/.venv/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+```
+
+### Run
+```bash
+wd serve                                 # try it: http://localhost:8765 (Ctrl-C to stop)
+./scripts/install-launchd.sh             # then: always-on at login, auto-restart
+./scripts/install-launchd.sh uninstall   # remove
+launchctl kickstart -k gui/$(id -u)/local.workdiary   # restart after editing .env
+tail -f ~/Library/Logs/workdiary.log
+```
+
+### Configure
+- **Channels and times:** use the web **Settings** page, which applies right away. From the CLI: `wd settings`, `wd settings set eod_time 18:30`.
+- **Secrets:** edit `.env`, then restart.
+- **Test:** use **Send test** in Settings, or `wd test-notify teams`.
+
+### Quick-capture syntax (web box and `wd add`)
+| Token | Meaning |
+|---|---|
+| `!high` `!low` (`!h` `!l`, or `p:high` in the terminal) | priority (default medium) |
+| `#billing` | tag (any number) |
+| `due:fri` `due:tomorrow` `due:+3` `due:2026-12-24` | due date |
+| `on:tomorrow` `on:mon` | put it on a later day's plan |
+| `@15:30` `@3pm` `@30m` `@2h` | remind me at that time / after that long |
+| `!pin` | pin it: stays on Today's plan every day until done |
+| `!wait` | waiting for a confirmation; work continues (add details from the ⏳ panel) |
+| `!blocked` | blocked until confirmed |
+
+Before the **plan cutoff** (default 11:00), captures count as *planned*. After it they're tagged **⚡ came up today**.
+On the web, both buttons are always there. In the CLI, use `wd plan …` or `wd add -u …` to choose explicitly.
+
+> zsh tip: wrap text in **single quotes** when it contains `!` (`wd add 'Fix bug !high'`), or use `-p high`.
+
+### CLI cheat-sheet
+```
+wd                      today (overdue · pending from earlier · plan · done)
+wd plan 'Write Q1 report' -p high --due fri
+wd add 'Vendor called about invoice #billing'      # came up
+wd update 12 'Waiting on DBA review'           # progress update (last 3 shown under the task)
+wd pin 12  /  wd unpin 12                      # stays on Today's plan (top) until done
+wd remind 12 30m | 2h | 16:30 | tomorrow 10am | none
+wd wait 12 --for 'Which IVR selection goes to the BOT' --on Ubona --until 'after UAT' -f +7   # work continues
+wd wait 12 --for 'Prod window' --on Ops --block  # task blocked until confirmed
+wd confirm 12 'Option 3 → BOT'                  # (-c N when a task waits on several things)
+wd partial 12 'Options 1–2 confirmed' -r 'Option 3 routing' -f mon
+wd unwait 12                                    # not needed any more
+wd waiting                                      # everything awaited, grouped by who
+wd start 12  /  wd done 12 13  /  wd drop 9  /  wd undo 12
+wd roll --all           pull all pending into today      wd roll 4 7
+wd move 8 mon           reschedule
+wd edit 8 --due +2 --remind 16:00 --tags billing,urgent
+wd note 'Decided to postpone the migration'
+wd ls yesterday · wd show 8 · wd search '#incident' · wd history · wd review [--month]
+wd digest eod [--send]  preview or send a digest now
+wd export -f md -o ~/Desktop/diary.md   ·   wd backup   ·   wd open
+```
+
+### How to use it daily
+1. **~9:00, the morning digest arrives** (Teams/email/macOS). Open the web UI (`wd open`).
+2. **Triage the carry-over.** For each item under *Overdue* / *Pending from earlier*, choose **→ Today**, or **⋯** to move it to another date or drop it. Or use **Move all to today**.
+3. **Plan.** Type today's tasks in the capture box and press Enter after each. Add `!high`, `#tags` and `due:` as needed.
+4. **During the day,** capture anything that comes up straight away. Use the box (press `/` to focus it) or `wd add '…'` from the terminal. Use **⋯ → Start working** when you begin something, and click the circle when it's done.
+   On an ongoing task, click **＋ update** under it (or run `wd update 12 '…'`) to log progress. The last 3 updates show under the task (change the number in Settings). **Show N older updates** expands the rest, and the task page has them all.
+   - **📌 Pin** long-running work. A pinned task sits at the top of Today's plan every day until it's done, and it is never "carried over".
+   - **⏰** on every task sets a reminder in one click (30 min, 1 h, 2 h, 2 PM, 5 PM, tomorrow 10 AM, or a custom time). When one is set, the time shows next to it. Click it to change or clear it.
+   - **⋯** has the rest: start/pause, waiting for a confirmation, move to tomorrow / next Monday / a date, edit, drop.
+   - After any action, a message appears at the bottom-right. It goes away by itself, or close it with ×.
+5. **Write diary notes** in the side panel (or with `wd note '…'`): decisions, blockers, who said what.
+6. **~18:00, the EOD summary** lists what got done, what's still open (it carries forward automatically) and what came up.
+7. **Fridays:** look at **Review** for the week. At month end, switch to **Month**. **Export → Markdown** gives you a shareable diary.
+
+### Data & backups
+- DB: `data/workdiary.db` (change the location with `WORKDIARY_DATA` in `.env`; a synced folder like iCloud Drive or OneDrive works).
+- Nightly backup at 23:30 to `data/backups/` (the newest 30 are kept). Run `wd backup` any time.
+- Restore: stop the service, copy a backup over `data/workdiary.db`, start it again.
+
+### Tests
+```bash
+.venv/bin/pytest -q
+```

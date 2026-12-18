@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_pill, prio_label, confirmation_form, confirmation_actions with context %}
+{% block title %}#{{ t.id }} {{ t.title }} · Work Diary{% endblock %}
+{% block content %}
+{% set self_url = '/task/' ~ t.id ~ '?next=' ~ (next | urlencode) %}
+<div class="pagehead">
+  <a class="back" href="{{ next }}">‹ Back</a>
+  <h1>{{ t.title }} {{ prio_label(t) }} {{ status_pill(t) }}</h1>
+  <p class="muted small">#{{ t.id }} · planned for {{ t.plan_date | short }}{% if t.due_date %} · due {{ t.due_date | short }}{% endif %}</p>
+</div>
+
+{% set open_confs = confs | selectattr('status', 'equalto', 'open') | list %}
+{% set closed_confs = confs | rejectattr('status', 'equalto', 'open') | list %}
+<section class="sec" id="confirmations">
+  <div class="sec-head"><h2>⏳ Waiting for confirmation<span class="count">{{ open_confs | length }}</span></h2></div>
+  {% for cf in open_confs %}
+  <div class="cline big {{ 'blocking' if cf.blocking }}">
+    <span class="ctext"><b>{{ '⛔ Blocked on' if cf.blocking else '⏳ Awaiting' }}:</b> {{ cf.what or 'confirmation' }}
+      {%- if cf.waiting_on %} <span class="cmeta">· {{ cf.waiting_on }}</span>{% endif %}
+      {%- if cf.trigger_condition %} <span class="cmeta">· {{ cf.trigger_condition }}</span>{% endif %}
+      {%- if cf.follow_up_date %} <span class="cmeta fu">· 🔔 {{ cf.follow_up_date | short }}</span>{% endif %}
+      <span class="cmeta">· since {{ cf.created_at | short }}</span></span>
+    {{ confirmation_actions(cf, self_url) }}
+  </div>
+  {% endfor %}
+  {% if t.status not in ('done', 'dropped') %}
+  <details class="add-conf">
+    <summary class="btn small">+ Waiting for something to be confirmed</summary>
+    <div class="card-in">{{ confirmation_form(t, self_url) }}</div>
+  </details>
+  {% endif %}
+  {% for cf in closed_confs %}
+  <div class="cline closed">
+    <span class="ctext">{{ '✅' if cf.status == 'confirmed' else '✕' }} {{ cf.what or 'confirmation' }}
+      {%- if cf.answer %} → <b>{{ cf.answer }}</b>{% endif %}
+      <span class="cmeta">· {{ cf.status }} {{ cf.resolved_at | short }}</span></span>
+  </div>
+  {% endfor %}
+</section>
+
+<section class="sec">
+<div class="sec-head"><h2>Details</h2></div>
+<form method="post" action="/task/{{ t.id }}" class="form">
+  <input type="hidden" name="next" value="{{ next }}">
+  <label>Title <input name="title" value="{{ t.title }}" required></label>
+  <label>Description <textarea name="description" rows="4">{{ t.description }}</textarea></label>
+  <div class="grid">
+    <label>Priority
+      <select name="priority">{% for p in ['high','medium','low'] %}<option {{ 'selected' if t.priority == p }}>{{ p }}</option>{% endfor %}</select>
+    </label>
+    <label>Status
+      <select name="status">{% for s, label in [('pending','to do'),('in_progress','in progress'),('waiting','blocked (until confirmed)'),('done','done'),('dropped','dropped')] if s != 'waiting' or t.status == 'waiting' %}<option value="{{ s }}" {{ 'selected' if t.status == s }}>{{ label }}</option>{% endfor %}</select>
+    </label>
+    <label>Type
+      <select name="source">
+        <option value="planned" {{ 'selected' if t.source == 'planned' }}>planned</option>
+        <option value="unplanned" {{ 'selected' if t.source == 'unplanned' }}>came up (unplanned)</option>
+      </select>
+    </label>
+    <label>Planned for <input type="date" name="plan_date" value="{{ t.plan_date }}" required></label>
+    <label>Due date <input type="date" name="due_date" value="{{ t.due_date or '' }}"></label>
+    <label>Remind me at <input type="datetime-local" name="remind_at" value="{{ (t.remind_at or '').replace(' ', 'T') }}"></label>
+  </div>
+  <label>Tags <input name="tags" value="{{ t.tags.replace(',', ', ') }}" placeholder="comma or space separated"></label>
+  <label>➜ Next step <input name="next_step" value="{{ t.next_step }}" placeholder="The very next action (shown under the task)"></label>
+  <label class="check"><input type="checkbox" name="pinned" value="1" {{ 'checked' if t.pinned }}> 📌 Pinned — stays on Today's plan every day until done</label>
+  <div class="row">
+    <button class="btn primary">Save</button>
+    <a class="btn ghost" href="{{ next }}">Cancel</a>
+  </div>
+</form>
+</section>
+<form method="post" action="/task/{{ t.id }}/delete" class="danger-zone" onsubmit="return confirm('Delete this task permanently? (Use Drop to keep it in history.)')">
+  <input type="hidden" name="next" value="{{ next }}">
+  <button class="btn danger small">Delete permanently</button>
+</form>
+
+<section class="sec" id="updates">
+  <div class="sec-head"><h2>Updates<span class="count">{{ updates | length }}</span></h2></div>
+  <form method="post" action="/task/{{ t.id }}/update" class="capture">
+    <input type="hidden" name="next" value="/task/{{ t.id }}?next={{ next | urlencode }}">
+    <textarea name="text" rows="2" required placeholder="Add a progress update…"></textarea>
+    <button class="btn primary">Add update</button>
+  </form>
+  {% if updates %}
+  <ul class="updates">
+    {% for u in updates %}
+    <li class="{{ 'latest' if loop.first }}">
+      <div class="update-when">{{ u.at | when }}{% if loop.first %} · latest{% endif %}
+        <form method="post" action="/update/{{ u.id }}/delete" class="inline" onsubmit="return confirm('Delete this update?')">
+          <input type="hidden" name="next" value="/task/{{ t.id }}?next={{ next | urlencode }}">
+          <button class="btn ghost small" title="Delete update">✕</button>
+        </form>
+      </div>
+      <div class="update-text">{{ u.text }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="empty">No updates yet.</p>{% endif %}
+</section>
+
+<section class="sec">
+  <div class="sec-head"><h2>History</h2></div>
+  <p class="muted small">Created {{ t.created_at }} · first planned for {{ t.original_date | short }} · carried {{ t.carry_count }}×{% if t.reminded_at %} · reminder sent {{ t.reminded_at }}{% endif %}</p>
+  <ul class="log">
+  {% for e in events %}
+    <li><span class="muted">{{ e.at }}</span> {{ e.kind.replace('_',' ') }}
+      {% if e.from_date and e.to_date %}{{ e.from_date | short }} → {{ e.to_date | short }}{% elif e.to_date %}for {{ e.to_date | short }}{% endif %}</li>
+  {% endfor %}
+  </ul>
+</section>
+{% endblock %}

@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% from "_macros.html" import section, waiting_card with context %}
+{% block title %}{{ v.day.strftime('%a %d %b') }} · Work Diary{% endblock %}
+{% block content %}
+<div class="dayhead">
+  <a class="nav" href="/?d={{ prev }}" title="Previous day" aria-label="Previous day">‹</a>
+  <h1>{{ v.day.strftime('%A, %d %B') }}</h1>
+  <a class="nav" href="/?d={{ next }}" title="Next day" aria-label="Next day">›</a>
+  {% if v.is_today %}<span class="pill-day">Today</span>
+  {% else %}<span class="pill-day muted">{{ 'Past' if v.is_past else 'Upcoming' }}</span><a class="btn small" href="/">Back to today</a>{% endif %}
+  <input class="jump" type="date" value="{{ v.day.isoformat() }}" onchange="location='/?d='+this.value" title="Jump to a day" aria-label="Jump to a day">
+</div>
+
+{% if not v.is_past %}
+<form class="capture" method="post" action="/capture">
+  <input type="hidden" name="day" value="{{ '' if v.is_today else v.day.isoformat() }}">
+  <input type="hidden" name="next" value="{{ here }}">
+  <input id="capture" name="text" required autocomplete="off" {% if v.is_today %}data-autofocus{% endif %}
+         placeholder="Add a task…  (press / to jump here)" aria-label="Add a task">
+  {% set order = ['unplanned', 'planned'] if (default_source == 'unplanned' and v.is_today) else ['planned', 'unplanned'] %}
+  {% for src in order %}
+    <button class="btn {{ 'primary' if loop.first else '' }}" name="source" value="{{ src }}"
+            title="{{ 'Something that came up today (unplanned)' if src == 'unplanned' else 'Add to the plan' }}">
+      {{ '⚡ Came up' if src == 'unplanned' else '+ Add' }}</button>
+  {% endfor %}
+  <details class="pop-wrap hint-pop">
+    <summary class="icon" title="Shortcuts" aria-label="Shortcuts">?</summary>
+    <div class="pop wide hint">
+      <div class="pop-title">Type these anywhere in the text</div>
+      <table>
+        <tr><td><code>!high</code> <code>!low</code></td><td>priority</td></tr>
+        <tr><td><code>#billing</code></td><td>tag</td></tr>
+        <tr><td><code>due:fri</code></td><td>due date</td></tr>
+        <tr><td><code>on:tomorrow</code></td><td>plan it for another day</td></tr>
+        <tr><td><code>@15:30</code> <code>@30m</code></td><td>reminder</td></tr>
+        <tr><td><code>!pin</code></td><td>pin it to Today</td></tr>
+        <tr><td><code>!wait</code></td><td>waiting for a confirmation (work continues)</td></tr>
+        <tr><td><code>!blocked</code></td><td>blocked until confirmed</td></tr>
+      </table>
+    </div>
+  </details>
+</form>
+{% endif %}
+
+{% if v.is_today %}
+{% set n_prog = (v.planned + v.carried + v.overdue) | selectattr('status', 'equalto', 'in_progress') | list | length %}
+{% set n_fu = v.waiting | selectattr('followup_due') | list | length %}
+<nav class="strip" aria-label="Summary">
+  {% if v.overdue %}<a href="#overdue" class="chip red"><b>{{ v.overdue | length }}</b> overdue</a>{% endif %}
+  {% if v.carried %}<a href="#carried" class="chip amber"><b>{{ v.carried | length }}</b> from earlier</a>{% endif %}
+  <a href="#today" class="chip blue"><b>{{ v.planned | length }}</b> today{% if n_prog %} · {{ n_prog }} in progress{% endif %}</a>
+  {% if v.blocked %}<a href="#blocked" class="chip red"><b>{{ v.blocked | length }}</b> blocked</a>{% endif %}
+  {% if v.waiting %}<a href="#waiting" class="chip purple {{ 'alert' if n_fu }}"><b>{{ v.waiting | length }}</b> awaiting confirmation{% if n_fu %} · {{ n_fu }} to chase{% endif %}</a>{% endif %}
+  <a href="#done" class="chip green"><b>{{ v.done | length }}</b> done</a>
+</nav>
+{% endif %}
+
+<div class="layout {{ 'one-col' if not v.is_today }}">
+<div class="col-main">
+  {% if v.is_today %}
+    {{ section('Overdue', v.overdue, 'overdue', here, cls='warn', sid='overdue') }}
+    {% if v.carried %}
+      {% call section('Pending from earlier days', v.carried, 'carried', here, cls='carry', sid='carried') %}
+        <form method="post" action="/roll-all" class="right">
+          <input type="hidden" name="next" value="{{ here }}">
+          <button class="btn small">Move all to today</button>
+        </form>
+      {% endcall %}
+    {% endif %}
+    {{ section("Today's plan", v.planned, 'today', here, empty='Nothing planned yet — type a task above and press Enter.', cls='today', sid='today') }}
+    {{ section('Blocked until confirmed', v.blocked, 'blocked', here, cls='blocked', sid='blocked') }}
+    {{ section('Done today', v.done, 'done', here, empty='Nothing finished yet today.', cls='done', sid='done', fold='closed') }}
+    {{ section('Coming up · next 7 days', v.upcoming, 'upcoming', here, cls='muted', fold='closed') }}
+  {% elif v.is_past %}
+    {{ section('Done this day', v.done, 'done', here, empty='Nothing completed this day.', cls='done') }}
+    {{ section('Planned, not done that day', v.planned, 'past', here) }}
+    {{ section('Moved on from this day', v.moved_out, 'past', here, cls='muted') }}
+    {{ section('Came up this day', v.came_up, 'past', here, cls='muted') }}
+  {% else %}
+    {{ section('Planned for this day', v.planned, 'future', here, empty='Nothing planned yet.') }}
+  {% endif %}
+</div>
+
+<aside class="col-side">
+  {% if v.is_today %}
+  <section class="panel waiting-panel" id="waiting">
+    <div class="panel-head">
+      <h2>⏳ Awaiting confirmation <span class="count">{{ v.waiting | length }}</span></h2>
+      {% if v.waiting %}<a class="small" href="/waiting">by person →</a>{% endif %}
+    </div>
+    {% if v.waiting %}
+      <ul class="wlist">{% for x in v.waiting %}{{ waiting_card(x, here) }}{% endfor %}</ul>
+    {% else %}
+      <p class="empty">Nothing pending from others. On any task: <b>⋯ → Waiting for a confirmation</b>.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <details class="panel notes-wrap" {{ 'open' if v.notes or not v.is_today }}>
+    <summary class="panel-head"><h2>📝 Notes</h2></summary>
+    <form method="post" action="/notes" class="notes">
+      <input type="hidden" name="day" value="{{ v.day.isoformat() }}">
+      <input type="hidden" name="next" value="{{ here }}">
+      <textarea name="notes" rows="6" placeholder="Decisions, blockers, ideas…">{{ v.notes }}</textarea>
+      <button class="btn small">Save notes</button>
+    </form>
+  </details>
+  {% if v.is_today %}
+  <p class="muted small side-foot">Digest preview: <a href="/preview/morning" target="_blank">morning</a> · <a href="/preview/eod" target="_blank">end of day</a></p>
+  {% endif %}
+</aside>
+</div>
+{% endblock %}
