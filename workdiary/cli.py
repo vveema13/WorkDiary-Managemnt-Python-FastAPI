@@ -655,7 +655,17 @@ def serve(host: Annotated[str, typer.Option()] = config.HOST,
           port: Annotated[int, typer.Option()] = config.PORT,
           no_scheduler: Annotated[bool, typer.Option("--no-scheduler", help="UI only, no reminders")] = False):
     """Run the web UI + reminder scheduler."""
+    import socket
     import uvicorn
+    # Check the port first: uvicorn starts the app (and the reminder scheduler) before binding, so a second
+    # copy — e.g. the login agent while a terminal `wd serve` runs — must bail out before that happens.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind((host, port))
+        except OSError:
+            typer.secho(f"Port {port} is already in use — Work Diary is probably already running "
+                        f"(http://localhost:{port}).", fg="yellow", err=True)
+            raise typer.Exit(1)
     if no_scheduler:
         os.environ["WORKDIARY_NO_SCHEDULER"] = "1"
     typer.secho(f"📓 Work Diary on http://localhost:{port}  (data: {config.DB_PATH})", bold=True)
