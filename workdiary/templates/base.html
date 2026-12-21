@@ -46,6 +46,14 @@
     const el = document.getElementById('capture') || document.querySelector('.search input');
     if (el) { e.preventDefault(); el.focus(); }
   });
+  // 📎 pickers: show the chosen file names next to the button.
+  document.addEventListener('change', e => {
+    const inp = e.target;
+    if (inp.type !== 'file' || !inp.closest('.file-pick')) return;
+    const out = inp.closest('.file-pick').nextElementSibling;
+    if (out?.classList.contains('file-names'))
+      out.textContent = [...inp.files].map(f => f.name).join(', ');
+  });
   // Opening "+ update" puts the cursor straight in the box.
   document.addEventListener('toggle', e => {
     if (e.target.classList?.contains('add-update') && e.target.open) e.target.querySelector('input')?.focus();
@@ -63,10 +71,13 @@
     if (r.bottom > innerHeight - 8 && above > below && above > r.height + 8) pop.classList.add('up');
     r = pop.getBoundingClientRect();
     const vw = document.documentElement.clientWidth, m = 8;
-    let dx = 0;
+    let dx = 0, dy = 0;
     if (r.right > vw - m) dx = vw - m - r.right;
     if (r.left + dx < m) dx = m - r.left;
-    if (dx) pop.style.transform = `translateX(${Math.round(dx)}px)`;
+    // still sticking out at the bottom/top (e.g. a tall form)? slide it back inside the window
+    if (r.bottom > innerHeight - m) dy = innerHeight - m - r.bottom;
+    if (r.top + dy < m) dy = m - r.top;
+    if (dx || dy) pop.style.transform = `translate(${Math.round(dx)}px, ${Math.round(dy)}px)`;
   };
   document.addEventListener('toggle', e => {
     const d = e.target;

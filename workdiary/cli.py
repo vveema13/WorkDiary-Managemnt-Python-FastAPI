@@ -217,6 +217,8 @@ def show(task_id: int):
         t = tasks.get_task(c, task_id) or _fail(f"Task #{task_id} not found")
         events = tasks.task_events(c, task_id)
         updates = tasks.get_updates(c, task_id)
+        from . import attachments
+        files = attachments.for_task(c, task_id)
     _task_line(t)
     if t["description"]:
         typer.echo("\n" + "\n".join("    " + ln for ln in t["description"].splitlines()))
@@ -225,6 +227,11 @@ def show(task_id: int):
         for u in updates:
             typer.secho(f"    {_when(u['at'])}", fg="cyan")
             typer.echo("\n".join("      " + ln for ln in u["text"].splitlines()))
+    if files:
+        typer.secho(f"\n  📎 DOCUMENTS ({len(files)})", bold=True)
+        for a in files:
+            typer.echo(f"    {a['filename']}  " + typer.style(f"{attachments.human_size(a['size'])} · "
+                       f"{config.BASE_URL}/attachment/{a['id']}", dim=True))
     typer.secho(f"\n  planned for {t['plan_date']} (first: {t['original_date']}) · created {t['created_at']}", dim=True)
     for e in events:
         span = f" {e['from_date'] or ''} → {e['to_date']}" if e["to_date"] else ""
@@ -379,15 +386,33 @@ def partial(task_id: int, note: Annotated[list[str], typer.Argument(help="What g
 
 
 @app.command()
-def unwait(task_id: int, cid: CidOpt = None):
-    """Stop waiting for a confirmation (no longer needed)."""
+def unwait(task_id: int, cid: CidOpt = None,
+           mistake: Annotated[bool, typer.Option("--mistake", help="Added by mistake: delete it completely")] = False):
+    """Stop waiting for a confirmation: not needed any more (kept in history), or --mistake (deleted)."""
     try:
         with get_db() as c:
             cf = _pick_confirmation(c, task_id, cid)
-            tasks.cancel_confirmation(c, cf["id"])
+            (tasks.delete_confirmation if mistake else tasks.cancel_confirmation)(c, cf["id"])
     except (LookupError, ValueError) as e:
         _fail(str(e))
-    _ok(f"#{task_id}: no longer waiting for {cf['what'] or 'that confirmation'}")
+    _ok(f"#{task_id}: " + ("removed" if mistake else "no longer waiting for") + f" {cf['what'] or 'that confirmation'}")
+
+
+@app.command()
+def attach(task_id: int, paths: Annotated[list[Path], typer.Argument(help="File(s) to attach", exists=True,
+                                                                     dir_okay=False, readable=True)]):
+    """Attach documents to a task:  wd attach 12 ~/Downloads/signoff.pdf"""
+    from . import attachments
+    handles = [open(pth, "rb") for pth in paths]
+    try:
+        with get_db() as c:
+            attachments.save_many(c, task_id, [(pth.name, h) for pth, h in zip(paths, handles)])
+    except (LookupError, ValueError) as e:
+        _fail(str(e))
+    finally:
+        for h in handles:
+            h.close()
+    _ok(f"📎 {len(paths)} file(s) attached to #{task_id}")
 
 
 @app.command()

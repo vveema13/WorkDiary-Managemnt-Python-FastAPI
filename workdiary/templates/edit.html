@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_pill, prio_label, confirmation_form, confirmation_actions with context %}
+{% from "_macros.html" import status_pill, prio_label, confirmation_form, confirmation_actions, file_chips, file_pick with context %}
 {% block title %}#{{ t.id }} {{ t.title }} · Work Diary{% endblock %}
 {% block content %}
 {% set self_url = '/task/' ~ t.id ~ '?next=' ~ (next | urlencode) %}
@@ -19,7 +19,8 @@
       {%- if cf.waiting_on %} <span class="cmeta">· {{ cf.waiting_on }}</span>{% endif %}
       {%- if cf.trigger_condition %} <span class="cmeta">· {{ cf.trigger_condition }}</span>{% endif %}
       {%- if cf.follow_up_date %} <span class="cmeta fu">· 🔔 {{ cf.follow_up_date | short }}</span>{% endif %}
-      <span class="cmeta">· since {{ cf.created_at | short }}</span></span>
+      <span class="cmeta">· since {{ cf.created_at | short }}</span>
+      {{- file_chips(cf.files) }}</span>
     {{ confirmation_actions(cf, self_url) }}
   </div>
   {% endfor %}
@@ -33,7 +34,11 @@
   <div class="cline closed">
     <span class="ctext">{{ '✅' if cf.status == 'confirmed' else '✕' }} {{ cf.what or 'confirmation' }}
       {%- if cf.answer %} → <b>{{ cf.answer }}</b>{% endif %}
-      <span class="cmeta">· {{ cf.status }} {{ cf.resolved_at | short }}</span></span>
+      <span class="cmeta">· {{ cf.status }} {{ cf.resolved_at | short }}</span>
+      {{- file_chips(cf.files) }}</span>
+    <form method="post" action="/confirmation/{{ cf.id }}/delete" onsubmit="return confirm('Remove this entry completely?')">
+      <input type="hidden" name="next" value="{{ self_url }}">
+      <button class="icon remove" title="Remove this entry" aria-label="Remove">✕</button></form>
   </div>
   {% endfor %}
 </section>
@@ -75,12 +80,42 @@
   <button class="btn danger small">Delete permanently</button>
 </form>
 
+<section class="sec" id="files">
+  <div class="sec-head"><h2>📎 Documents<span class="count">{{ t.files | length }}</span></h2></div>
+  <div class="sec-body">
+    <form method="post" action="/task/{{ t.id }}/attachments" enctype="multipart/form-data" class="file-upload">
+      <input type="hidden" name="next" value="{{ self_url }}">
+      {{ file_pick('Choose files') }}
+      <button class="btn primary small">Upload</button>
+      <span class="muted small">PDF, images, Office files, mails… up to 25 MB each</span>
+    </form>
+    {% if t.files %}
+    <table class="table full files-table">
+      <thead><tr><th>File</th><th>Attached to</th><th class="num">Size</th><th>Added</th><th></th></tr></thead>
+      {% for a in t.files | reverse %}
+      <tr>
+        <td><a href="/attachment/{{ a.id }}" target="_blank" rel="noopener">📎 {{ a.filename }}</a>
+          <a class="muted small" href="/attachment/{{ a.id }}?download=1" title="Download">⬇</a></td>
+        <td class="muted">{% if a.confirmation_id %}{% set cf = confs | selectattr('id', 'equalto', a.confirmation_id) | first %}⏳ {{ cf.what if cf else 'confirmation' }}
+          {% elif a.update_id %}{% set u = updates | selectattr('id', 'equalto', a.update_id) | first %}💬 {{ (u.text if u else 'update') | truncate(60) }}
+          {% else %}task{% endif %}</td>
+        <td class="num muted nowrap">{{ a.size | filesize }}</td>
+        <td class="muted nowrap">{{ a.created_at | when }}</td>
+        <td class="num"><form method="post" action="/attachment/{{ a.id }}/delete" onsubmit="return confirm('Delete {{ a.filename | e }}?')">
+          <input type="hidden" name="next" value="{{ self_url }}"><button class="icon remove" title="Delete file" aria-label="Delete file">✕</button></form></td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="empty">No documents yet.</p>{% endif %}
+  </div>
+</section>
+
 <section class="sec" id="updates">
   <div class="sec-head"><h2>Updates<span class="count">{{ updates | length }}</span></h2></div>
-  <form method="post" action="/task/{{ t.id }}/update" class="capture">
-    <input type="hidden" name="next" value="/task/{{ t.id }}?next={{ next | urlencode }}">
-    <textarea name="text" rows="2" required placeholder="Add a progress update…"></textarea>
-    <button class="btn primary">Add update</button>
+  <form method="post" action="/task/{{ t.id }}/update" class="upd-big" enctype="multipart/form-data">
+    <input type="hidden" name="next" value="{{ self_url }}">
+    <textarea name="text" rows="2" placeholder="Add a progress update…"></textarea>
+    <div class="upd-tools">{{ file_pick() }}<button class="btn primary">Add update</button></div>
   </form>
   {% if updates %}
   <ul class="updates">
@@ -93,6 +128,7 @@
         </form>
       </div>
       <div class="update-text">{{ u.text }}</div>
+      {{ file_chips(u.files) }}
     </li>
     {% endfor %}
   </ul>

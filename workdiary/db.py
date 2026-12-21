@@ -77,6 +77,21 @@ CREATE TABLE IF NOT EXISTS confirmations (
 );
 CREATE INDEX IF NOT EXISTS idx_conf_task ON confirmations(task_id, status);
 
+-- Files attached to a task — optionally to one of its updates or confirmations. Stored under
+-- DATA_DIR/attachments/<task_id>/<stored_name>. Deleting the update/confirmation keeps the file on the task.
+CREATE TABLE IF NOT EXISTS attachments (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id         INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  update_id       INTEGER REFERENCES task_updates(id) ON DELETE SET NULL,
+  confirmation_id INTEGER REFERENCES confirmations(id) ON DELETE SET NULL,
+  filename        TEXT NOT NULL,      -- original name, for display / download
+  stored_name     TEXT NOT NULL,      -- name on disk (random prefix + safe name)
+  size            INTEGER NOT NULL,
+  mime            TEXT NOT NULL DEFAULT 'application/octet-stream',
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_att_task ON attachments(task_id);
+
 -- Free-text diary per day.
 CREATE TABLE IF NOT EXISTS day_entries (
   date       TEXT PRIMARY KEY,

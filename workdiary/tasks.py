@@ -486,6 +486,20 @@ def partial_confirmation(c: sqlite3.Connection, cid: int, note: str, remaining: 
     _note(c, cf["task_id"], f"◐ Partly confirmed: {note}" + (f" — still waiting for: {narrowed}" if narrowed else ""))
 
 
+def delete_confirmation(c: sqlite3.Connection, cid: int) -> int:
+    """Added by mistake: remove it completely, including its "⏳ Awaiting: …" timeline entry.
+    (Use cancel_confirmation when it was real but is no longer needed — that keeps the history.)
+    Files attached to it stay on the task."""
+    cf = get_confirmation(c, cid)
+    note = f"⏳ Awaiting: {_describe(cf['what'], cf['waiting_on'], cf['trigger_condition'])}"
+    c.execute("DELETE FROM task_updates WHERE task_id = ? AND (text = ? OR text = ?) "
+              "AND at BETWEEN ? AND datetime(?, '+5 seconds')",
+              (cf["task_id"], note, note + " · task blocked", cf["created_at"], cf["created_at"]))
+    c.execute("DELETE FROM confirmations WHERE id = ?", (cid,))
+    _sync_blocked(c, cf["task_id"])
+    return cf["task_id"]
+
+
 def cancel_confirmation(c: sqlite3.Connection, cid: int) -> None:
     """No longer needed (e.g. the plan changed)."""
     cf = _require_open(c, cid)
@@ -583,8 +597,10 @@ def roll_all(c: sqlite3.Connection, day: date | None = None) -> int:
 
 
 def delete_task(c: sqlite3.Connection, task_id: int) -> None:
+    from . import attachments
     _require(c, task_id)
     c.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    attachments.delete_task_files(task_id)
 
 
 def task_events(c: sqlite3.Connection, task_id: int) -> list[dict]:
@@ -746,6 +762,8 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
                   + v.upcoming)
     attach_confirmations(c, everything)
     attach_updates(c, v.pinned + v.blocked + v.overdue + v.carried + v.planned + v.done + v.moved_out + v.came_up + v.upcoming)
+    from . import attachments
+    attachments.attach_files(c, everything, v.waiting)
     return v
 
 

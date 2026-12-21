@@ -546,3 +546,73 @@ def test_search_finds_confirmation_fields(conn):
     tid, _ = _sip(conn)
     assert [t["id"] for t in tasks.search(conn, "IVR selection")[0]] == [tid]
     assert [t["id"] for t in tasks.search(conn, "after UAT")[0]] == [tid]
+
+
+# --------------------------------------------------------------------------- attachments / remove confirmation
+
+def test_delete_confirmation_added_by_mistake(conn):
+    tid, cid = _sip(conn, blocking=True)
+    assert tasks.get_task(conn, tid)["status"] == "waiting"
+    assert any(u["text"].startswith("⏳ Awaiting:") for u in tasks.get_updates(conn, tid))
+    tasks.delete_confirmation(conn, cid)
+    assert tasks.task_confirmations(conn, tid) == []                      # gone completely…
+    assert not any(u["text"].startswith("⏳ Awaiting:") for u in tasks.get_updates(conn, tid))  # …timeline too
+    assert tasks.get_task(conn, tid)["status"] == "in_progress"           # and the task is unblocked
+    other = tasks.add_task(conn, "x")
+    c2 = tasks.add_confirmation(conn, other, "kept")
+    tasks.cancel_confirmation(conn, c2)                                    # 'not needed' keeps history
+    assert tasks.task_confirmations(conn, other)[0]["status"] == "cancelled"
+
+
+def test_attachments_save_link_delete(conn):
+    import io
+    from workdiary import attachments
+    tid, cid = _sip(conn)
+    uid = tasks.add_update(conn, tid, "mail from Ubona")
+    a1 = attachments.save(conn, tid, "../../etc/passwd", io.BytesIO(b"x"))          # path tricks neutralised
+    a2 = attachments.save(conn, tid, "IVR map.pdf", io.BytesIO(b"%PDF-1"), update_id=uid)
+    a3 = attachments.save(conn, tid, "signoff.png", io.BytesIO(b"png"), confirmation_id=cid)
+    row = attachments.get(conn, a1)
+    assert row["filename"] == "passwd" and attachments.path_of(row).read_bytes() == b"x"
+    assert attachments.root() in attachments.path_of(row).parents
+    assert attachments.get(conn, a2)["mime"] == "application/pdf"
+    v = tasks.day_view(conn, TODAY)
+    t = next(x for x in v.planned if x["id"] == tid)
+    assert t["file_count"] == 3
+    assert [a["id"] for a in t["recent_updates"][0]["files"]] == [a2]
+    assert [a["id"] for a in t["confirms"][0]["files"]] == [a3]
+    assert [a["id"] for a in v.waiting[0]["files"]] == [a3]
+    with pytest.raises(ValueError):
+        attachments.save(conn, tid, "empty.txt", io.BytesIO(b""))
+    other = tasks.add_task(conn, "other")
+    with pytest.raises(ValueError):
+        attachments.save(conn, other, "x.txt", io.BytesIO(b"x"), update_id=uid)   # update of another task
+    tasks.delete_update(conn, uid)
+    assert attachments.get(conn, a2)["update_id"] is None                         # file stays on the task
+    p = attachments.path_of(attachments.get(conn, a3))
+    attachments.delete(conn, a3)
+    assert not p.exists()
+    tasks.delete_task(conn, tid)
+    assert not (attachments.root() / str(tid)).exists()
+
+
+def test_attachment_size_limit_and_all_or_nothing(conn, monkeypatch):
+    import io
+    from workdiary import attachments
+    monkeypatch.setattr(attachments, "MAX_BYTES", 10)
+    tid = tasks.add_task(conn, "t")
+    with pytest.raises(ValueError, match="larger"):
+        attachments.save_many(conn, tid, [("ok.txt", io.BytesIO(b"small")), ("big.bin", io.BytesIO(b"x" * 11))])
+    conn.rollback()
+    assert list((attachments.root() / str(tid)).glob("*")) == []                  # first file cleaned up too
+
+
+def test_backup_mirrors_attachments(conn, tmp_path):
+    import io
+    from workdiary import attachments, config, export
+    tid = tasks.add_task(conn, "t")
+    attachments.save(conn, tid, "a.txt", io.BytesIO(b"hello"))
+    conn.commit()
+    export.backup_db()
+    copied = list((config.BACKUP_DIR / "attachments").rglob("*.txt"))
+    assert len(copied) == 1 and copied[0].read_bytes() == b"hello"

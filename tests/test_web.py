@@ -165,3 +165,52 @@ def test_waiting_flow_web():
         for path in ["/waiting", "/review", "/settings", "/export/csv", "/export/md", "/export/json",
                      "/preview/morning", "/preview/eod", "/history", "/search?q=IVR", "/task/1"]:
             assert client.get(path).status_code == 200, path
+
+
+def test_attachments_web():
+    with TestClient(app) as client:
+        client.post("/capture", data={"text": "SIP trunking", "source": "planned"})
+        # update with a file (text optional)
+        r = client.post("/task/1/update", data={"text": "", "next": "/"},
+                        files=[("files", ("IVR map.pdf", b"%PDF-1.4 test", "application/pdf"))], follow_redirects=False)
+        assert r.status_code == 303 and "1+file" in r.headers["location"]
+        home = client.get("/").text
+        assert "📎 IVR map.pdf" in home and "📎 1" in home
+        # confirmation with a file, then confirm with proof
+        client.post("/task/1/confirmations", data={"what": "Which IVR → BOT", "next": "/"},
+                    files=[("files", ("question.txt", b"q", "text/plain"))])
+        client.post("/confirmation/1/resolve", data={"answer": "Option 3", "next": "/"},
+                    files=[("files", ("signoff.png", b"\x89PNG", "image/png"))])
+        page = client.get("/task/1").text
+        assert "question.txt" in page and "signoff.png" in page and 'id="files"' in page
+        # task-level upload; empty submit is rejected nicely
+        client.post("/task/1/attachments", data={"next": "/task/1"}, files=[("files", ("notes.docx", b"doc", "application/octet-stream"))])
+        r = client.post("/task/1/attachments", data={"next": "/"}, follow_redirects=False)
+        assert "Choose+a+file" in r.headers["location"]
+        # download: pdf inline, html forced to download (never rendered)
+        r = client.get("/attachment/1")
+        assert r.status_code == 200 and r.content == b"%PDF-1.4 test" and r.headers["content-type"] == "application/pdf"
+        assert r.headers["content-disposition"].startswith("inline")
+        client.post("/task/1/attachments", data={"next": "/"}, files=[("files", ("evil.html", b"<script>", "text/html"))])
+        with db.get_db() as c:
+            evil = c.execute("SELECT id FROM attachments WHERE filename = 'evil.html'").fetchone()[0]
+        r = client.get(f"/attachment/{evil}")
+        assert r.headers["content-type"] == "application/octet-stream" and r.headers["content-disposition"].startswith("attachment")
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert client.get("/attachment/999").status_code == 404
+        client.post(f"/attachment/{evil}/delete", data={"next": "/"})
+        assert client.get(f"/attachment/{evil}").status_code == 404
+        assert "attachments" in client.get("/export/json").text
+
+
+def test_remove_wrong_confirmation_web():
+    with TestClient(app) as client:
+        client.post("/capture", data={"text": "Task A", "source": "planned"})
+        client.post("/task/1/confirmations", data={"what": "Wrong thing", "blocking": "1", "next": "/"})
+        home = client.get("/").text
+        assert "Remove — added by mistake" in home and "Not needed any more" in home   # visible ✕ menu
+        r = client.post("/confirmation/1/delete", data={"next": "/"}, follow_redirects=False)
+        assert "Removed" in r.headers["location"].replace("+", " ")
+        home = client.get("/").text
+        assert "Wrong thing" not in home and 'id="blocked"' not in home
+        assert "Wrong thing" not in client.get("/task/1").text

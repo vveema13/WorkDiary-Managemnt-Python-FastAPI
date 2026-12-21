@@ -19,15 +19,25 @@
 
 {% macro hidden_next(here) %}<input type="hidden" name="next" value="{{ here }}">{% endmacro %}
 
+{# 📎 picker: any form that has one must be enctype="multipart/form-data" #}
+{% macro file_pick(label='Attach') -%}
+<label class="file-pick" title="Attach documents (max 25 MB each)">📎 {{ label }}<input type="file" name="files" multiple></label><span class="file-names"></span>
+{%- endmacro %}
+
+{# Links to attached files #}
+{% macro file_chips(files) -%}
+{% if files %}<div class="files">{% for a in files %}<a class="file" href="/attachment/{{ a.id }}" target="_blank" rel="noopener" title="{{ a.filename }} · {{ a.size | filesize }}">📎 {{ a.filename }}</a>{% endfor %}</div>{% endif %}
+{%- endmacro %}
+
 {% macro updates_block(t) -%}
   {% if t.recent_updates %}
     <ul class="upd-list">
-      {% for u in t.recent_updates %}<li class="{{ 'latest' if loop.first }}"><time>{{ u.at | when }}</time><span>{{ u.text }}</span></li>{% endfor %}
+      {% for u in t.recent_updates %}<li class="{{ 'latest' if loop.first }}"><time>{{ u.at | when }}</time><span>{{ u.text }}{{ file_chips(u.files) }}</span></li>{% endfor %}
     </ul>
     {% if t.older_updates %}
     <details class="older">
       <summary>{{ t.older_updates | length }} older update{{ 's' if t.older_updates | length > 1 }}</summary>
-      <ul class="upd-list">{% for u in t.older_updates %}<li><time>{{ u.at | when }}</time><span>{{ u.text }}</span></li>{% endfor %}</ul>
+      <ul class="upd-list">{% for u in t.older_updates %}<li><time>{{ u.at | when }}</time><span>{{ u.text }}{{ file_chips(u.files) }}</span></li>{% endfor %}</ul>
     </details>
     {% endif %}
   {% endif %}
@@ -62,7 +72,7 @@
 
 {# Add (cf = none) or edit (cf = a confirmation) "waiting for confirmation" details #}
 {% macro confirmation_form(t, here, cf=none) -%}
-<form method="post" action="{{ '/confirmation/%d' % cf.id if cf else '/task/%d/confirmations' % t.id }}" class="wform">
+<form method="post" action="{{ '/confirmation/%d' % cf.id if cf else '/task/%d/confirmations' % t.id }}" class="wform" enctype="multipart/form-data">
   {{ hidden_next(here) }}
   <label>What needs confirming?
     <input name="what" value="{{ cf.what if cf else '' }}" placeholder="e.g. Which IVR selection goes to the BOT"></label>
@@ -77,6 +87,7 @@
   <label class="check"><input type="checkbox" name="blocking" value="1" {{ 'checked' if cf and cf.blocking }}>
     This <b>blocks</b> the task — I can't continue until it's confirmed</label>
   <p class="muted small">Leave it unticked if you keep working on the task meanwhile — it stays on your plan.</p>
+  {% if not cf %}<div class="file-row">{{ file_pick('Attach document') }}</div>{% endif %}
   <button class="btn primary small">{{ 'Save' if cf else 'Add' }}</button>
 </form>
 {%- endmacro %}
@@ -87,9 +98,10 @@
   <details class="pop-wrap">
     <summary class="btn small confirm" title="It got confirmed">✓{{ '' if compact else ' Confirmed' }}</summary>
     <div class="pop">
-      <form method="post" action="/confirmation/{{ cf.id }}/resolve">{{ hidden_next(here) }}
+      <form method="post" action="/confirmation/{{ cf.id }}/resolve" enctype="multipart/form-data">{{ hidden_next(here) }}
         <div class="pop-title">What was confirmed? <span class="muted">(optional)</span></div>
         <input name="answer" autocomplete="off" placeholder="e.g. Option 3 routes to BOT">
+        <div class="file-row">{{ file_pick('Attach proof (mail, sign-off…)') }}</div>
         <button class="btn primary small">Mark confirmed</button>
         {% if cf.blocking %}<p class="muted small">The task is unblocked and goes back on today's plan.</p>{% endif %}
       </form>
@@ -98,25 +110,32 @@
   <details class="pop-wrap">
     <summary class="btn small ghost" title="Part of it got confirmed">Partly</summary>
     <div class="pop">
-      <form method="post" action="/confirmation/{{ cf.id }}/partial">{{ hidden_next(here) }}
+      <form method="post" action="/confirmation/{{ cf.id }}/partial" enctype="multipart/form-data">{{ hidden_next(here) }}
         <div class="pop-title">Confirmed so far</div>
         <input name="note" required autocomplete="off" placeholder="e.g. Options 1–2 confirmed">
         <div class="pop-title">Still waiting for</div>
         <input name="remaining" value="{{ cf.what }}" autocomplete="off">
         <div class="pop-title">Next follow-up</div>
         <input type="date" name="follow_up_date" value="{{ cf.follow_up_date or '' }}">
+        <div class="file-row">{{ file_pick('Attach document') }}</div>
         <button class="btn primary small">Save — keep waiting</button>
       </form>
     </div>
   </details>
   <details class="pop-wrap">
-    <summary class="icon" title="Edit / cancel" aria-label="Edit or cancel">⋯</summary>
+    <summary class="icon" title="Edit" aria-label="Edit">✎</summary>
     <div class="pop wide">
       <div class="pop-title">Edit what you're waiting for</div>
       {{ confirmation_form(none, here, cf) }}
-      <div class="mi-sep"></div>
+    </div>
+  </details>
+  <details class="pop-wrap">
+    <summary class="icon remove" title="Remove / cancel" aria-label="Remove">✕</summary>
+    <div class="pop menu">
+      <form method="post" action="/confirmation/{{ cf.id }}/delete">{{ hidden_next(here) }}
+        <button class="mi danger">🗑&nbsp; Remove — added by mistake<span class="mi-sub">deleted completely, as if never added</span></button></form>
       <form method="post" action="/confirmation/{{ cf.id }}/cancel">{{ hidden_next(here) }}
-        <button class="mi danger">✕&nbsp; Not needed any more</button></form>
+        <button class="mi">✕&nbsp; Not needed any more<span class="mi-sub">closed, kept in the task's history</span></button></form>
     </div>
   </details>
 </div>
@@ -129,7 +148,8 @@
     <span class="ctext"><b>{{ '⛔ Blocked on' if cf.blocking else '⏳ Awaiting' }}:</b> {{ cf.what or 'confirmation' }}
       {%- if cf.waiting_on %} <span class="cmeta">· {{ cf.waiting_on }}</span>{% endif %}
       {%- if cf.trigger_condition %} <span class="cmeta">· {{ cf.trigger_condition }}</span>{% endif %}
-      {%- if cf.follow_up_date %} <span class="cmeta fu">· 🔔 {{ cf.follow_up_date | short }}</span>{% endif %}</span>
+      {%- if cf.follow_up_date %} <span class="cmeta fu">· 🔔 {{ cf.follow_up_date | short }}</span>{% endif %}
+      {{- file_chips(cf.files) }}</span>
     {{ confirmation_actions(cf, here, compact=true) }}
   </div>
   {% endfor %}
@@ -149,6 +169,13 @@
     <details class="sub">
       <summary class="mi">⏳&nbsp; Waiting for a confirmation…</summary>
       {{ confirmation_form(t, here) }}
+    </details>
+    <details class="sub">
+      <summary class="mi">📎&nbsp; Attach a document…</summary>
+      <form method="post" action="/task/{{ t.id }}/attachments" enctype="multipart/form-data" class="wform">{{ hidden_next(here) }}
+        <div class="file-row">{{ file_pick('Choose files') }}</div>
+        <button class="btn primary small">Upload</button>
+      </form>
     </details>
     <div class="mi-label">Move to</div>
     <form method="post" action="/task/{{ t.id }}/move" class="mrow">{{ hidden_next(here) }}
@@ -192,6 +219,7 @@
       {% if t.moved_to %}<span>→ {{ t.moved_to | short }}</span>{% endif %}
       {% if t.status == 'done' and t.completed_at and ctx != 'done' %}<span>done {{ t.completed_at | short }}</span>{% endif %}
       {% for tag in t.tags.split(',') if tag %}<a class="tag" href="/search?q=%23{{ tag }}">#{{ tag }}</a>{% endfor %}
+      {% if t.file_count %}<a class="m-files" href="/task/{{ t.id }}?next={{ here | urlencode }}#files" title="Attached documents">📎 {{ t.file_count }}</a>{% endif %}
     {% endset %}
     {% if meta_bits | trim %}<div class="meta">{{ meta_bits }}</div>{% endif %}
     {% if live %}{{ confirm_lines(t, here) }}{% endif %}
@@ -201,8 +229,9 @@
     {% if live %}
       <details class="add-update">
         <summary>+ Add update</summary>
-        <form method="post" action="/task/{{ t.id }}/update">{{ hidden_next(here) }}
-          <input name="text" required autocomplete="off" placeholder="What's the latest? Enter to save" aria-label="Update text">
+        <form method="post" action="/task/{{ t.id }}/update" enctype="multipart/form-data" class="upd-form">{{ hidden_next(here) }}
+          <input name="text" autocomplete="off" placeholder="What's the latest? Enter to save" aria-label="Update text">
+          <div class="upd-tools">{{ file_pick() }}<button class="btn small primary">Save</button></div>
         </form>
       </details>
     {% endif %}
@@ -238,6 +267,7 @@
     {% elif x.follow_up_date %}<span>🔔 {{ x.follow_up_date | short }}</span>{% endif %}
     {% if x.stale %}<span class="quiet" title="No update for {{ x.idle_days }} days">quiet {{ x.idle_days }}d</span>{% endif %}
   </div>
+  {{ file_chips(x.files) }}
   {{ confirmation_actions(x, here) }}
 </li>
 {%- endmacro %}

@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import db, digest, export, notify, scheduler as jobs, tasks
+from . import attachments, db, digest, export, notify, scheduler as jobs, tasks
 from .db import get_db, get_settings, set_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -59,6 +59,7 @@ def _when_short(ts) -> str:
 templates.env.filters["short"] = _short
 templates.env.filters["when"] = _when
 templates.env.filters["when_short"] = _when_short
+templates.env.filters["filesize"] = attachments.human_size
 templates.env.globals.update(age=_age, today_iso=lambda: date.today().isoformat())
 
 
@@ -201,9 +202,56 @@ def task_remind(task_id: int, when: Annotated[str, Form()], next: Annotated[str,
     return _redirect(next, f"⏰ #{task_id} reminder set for {_when(at)}" if at else f"#{task_id} reminder cleared")
 
 
+Files = Annotated[list[UploadFile] | None, File()]
+
+
+def _uploads(files: list[UploadFile] | None) -> list[tuple[str, object]]:
+    """Real uploads only (an empty <input type=file> still posts one nameless part)."""
+    return [(f.filename, f.file) for f in files or [] if f is not None and f.filename]
+
+
 @app.post("/task/{task_id}/update")
-def task_add_update(task_id: int, text: Annotated[str, Form()], next: Annotated[str, Form()] = "/"):
-    return _act(lambda c: tasks.add_update(c, task_id, text), next, f"#{task_id}: update added")
+def task_add_update(task_id: int, text: Annotated[str, Form()] = "", files: Files = None,
+                    next: Annotated[str, Form()] = "/"):
+    ups = _uploads(files)
+
+    def run(c):
+        body = text.strip() or (("📎 Attached a document" if len(ups) == 1 else f"📎 Attached {len(ups)} documents")
+                                if ups else "")
+        uid = tasks.add_update(c, task_id, body)
+        attachments.save_many(c, task_id, ups, update_id=uid)
+    return _act(run, next, f"#{task_id}: update added" + (f" with {len(ups)} file(s)" if ups else ""))
+
+
+# --------------------------------------------------------------------------- attachments
+
+@app.post("/task/{task_id}/attachments")
+def attachment_add(task_id: int, files: Files = None, next: Annotated[str, Form()] = "/"):
+    ups = _uploads(files)
+    if not ups:
+        return _redirect(next, "⚠️ Choose a file first")
+    return _act(lambda c: attachments.save_many(c, task_id, ups), next, f"📎 {len(ups)} file(s) attached to #{task_id}")
+
+
+@app.get("/attachment/{aid}")
+def attachment_get(aid: int, download: int = 0):
+    with get_db() as c:
+        try:
+            a = attachments.get(c, aid)
+        except LookupError:
+            raise HTTPException(404, "File not found")
+    path = attachments.path_of(a)
+    if not path.is_file():
+        raise HTTPException(404, "File is missing on disk")
+    inline = a["mime"] in attachments.INLINE_TYPES and not download
+    return FileResponse(path, media_type=a["mime"] if inline else "application/octet-stream",
+                        filename=a["filename"], content_disposition_type="inline" if inline else "attachment",
+                        headers={"X-Content-Type-Options": "nosniff"})  # no CSP sandbox: it breaks the PDF viewer
+
+
+@app.post("/attachment/{aid}/delete")
+def attachment_delete(aid: int, next: Annotated[str, Form()] = "/"):
+    return _act(lambda c: attachments.delete(c, aid), next, "File removed")
 
 
 @app.post("/update/{update_id}/delete")
@@ -220,11 +268,16 @@ def confirmation_add(task_id: int,
                      trigger_condition: Annotated[str, Form()] = "",
                      follow_up_date: Annotated[str, Form()] = "",
                      blocking: Annotated[str, Form()] = "",
+                     files: Files = None,
                      next: Annotated[str, Form()] = "/"):
     """Track something this task is waiting to have confirmed. Work continues unless `blocking` is ticked."""
-    block = bool(blocking)
-    return _act(lambda c: tasks.add_confirmation(c, task_id, what, waiting_on=waiting_on, trigger=trigger_condition,
-                                                 follow_up=follow_up_date, blocking=block),
+    block, ups = bool(blocking), _uploads(files)
+
+    def run(c):
+        cid = tasks.add_confirmation(c, task_id, what, waiting_on=waiting_on, trigger=trigger_condition,
+                                     follow_up=follow_up_date, blocking=block)
+        attachments.save_many(c, task_id, ups, confirmation_id=cid)
+    return _act(run,
                 next, f"⏳ #{task_id}: " + ("blocked until confirmed" if block else "confirmation tracked — work continues"))
 
 
@@ -243,17 +296,36 @@ def confirmation_edit(cid: int,
 
 
 @app.post("/confirmation/{cid}/resolve")
-def confirmation_resolve(cid: int, answer: Annotated[str, Form()] = "", next: Annotated[str, Form()] = "/"):
-    return _act(lambda c: tasks.resolve_confirmation(c, cid, answer), next, "✅ Confirmed")
+def confirmation_resolve(cid: int, answer: Annotated[str, Form()] = "", files: Files = None,
+                         next: Annotated[str, Form()] = "/"):
+    ups = _uploads(files)
+
+    def run(c):
+        cf = tasks.get_confirmation(c, cid)
+        tasks.resolve_confirmation(c, cid, answer)
+        attachments.save_many(c, cf["task_id"], ups, confirmation_id=cid)
+    return _act(run, next, "✅ Confirmed")
 
 
 @app.post("/confirmation/{cid}/partial")
 def confirmation_partial(cid: int, note: Annotated[str, Form()],
                          remaining: Annotated[str, Form()] = "",
                          follow_up_date: Annotated[str | None, Form()] = None,
+                         files: Files = None,
                          next: Annotated[str, Form()] = "/"):
-    return _act(lambda c: tasks.partial_confirmation(c, cid, note, remaining, follow_up_date), next,
+    ups = _uploads(files)
+
+    def run(c):
+        cf = tasks.get_confirmation(c, cid)
+        tasks.partial_confirmation(c, cid, note, remaining, follow_up_date)
+        attachments.save_many(c, cf["task_id"], ups, confirmation_id=cid)
+    return _act(run, next,
                 "◐ Partly confirmed — still waiting for the rest")
+
+
+@app.post("/confirmation/{cid}/delete")
+def confirmation_delete(cid: int, next: Annotated[str, Form()] = "/"):
+    return _act(lambda c: tasks.delete_confirmation(c, cid), next, "Removed")
 
 
 @app.post("/confirmation/{cid}/cancel")
@@ -290,6 +362,8 @@ def task_edit(request: Request, task_id: int, next: str = "/"):
         events = tasks.task_events(c, task_id)
         updates = tasks.get_updates(c, task_id)
         confs = tasks.task_confirmations(c, task_id)
+        t["updates"], t["confirms"] = updates, confs
+        attachments.attach_files(c, [t])
     return _render(request, "edit.html", t=t, events=events, updates=updates, confs=confs, next=next)
 
 

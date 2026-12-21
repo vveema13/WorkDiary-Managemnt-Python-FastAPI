@@ -375,3 +375,36 @@ pre.note { white-space: pre-wrap; font-family: inherit; margin: 6px 0 0; }
   .chan label.check { min-width: 0; }
   .settings-row, .row { flex-wrap: wrap; }
 }
+
+/* ---------- attachments ---------- */
+.file-pick { position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border: 1px dashed var(--faint);
+  border-radius: 7px; font-size: .8rem; color: var(--muted); cursor: pointer; white-space: nowrap; background: var(--card); }
+.file-pick:hover, .file-pick:focus-within { border-color: var(--accent); color: var(--accent); }
+.file-pick input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.file-names { font-size: .78rem; color: var(--text); overflow-wrap: anywhere; }
+.file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.files { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
+.file { display: inline-flex; max-width: 260px; padding: 1px 8px; border-radius: 6px; background: var(--hover); border: 1px solid var(--line);
+  font-size: .76rem; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+.cline .files { margin-top: 3px; }
+.m-files { color: var(--muted); } .m-files:hover { color: var(--accent); }
+.upd-form { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.upd-form input[name=text] { width: 100%; margin: 0; }
+.upd-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.upd-tools .btn { margin-left: auto; }
+.upd-big { display: flex; flex-direction: column; gap: 8px; margin: 14px 16px 12px; }
+.file-upload { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.files-table { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.icon.remove:hover { color: var(--bad); background: var(--bad-soft); }
+.mi-sub { display: block; font-size: .74rem; color: var(--muted); font-weight: 400; margin-top: 1px; }
+.mi.danger .mi-sub { color: color-mix(in srgb, var(--bad) 70%, var(--muted)); }
+.sec > ul.updates { margin-top: 0; }
+
+.pop { max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain; }
+.files-table td:first-child a { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .files-table th:nth-child(3), .files-table td:nth-child(3),
+  .files-table th:nth-child(4), .files-table td:nth-child(4) { display: none; }
+  .sec:has(> .sec-body .files-table) .sec-body { overflow-x: auto; }
+}

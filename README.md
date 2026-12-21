@@ -142,6 +142,7 @@ Often only **one part** of a task waits on someone else (for example "which IVR 
 - **Default: work continues.** The task keeps its status and stays on Today's plan, with a purple **⏳ Awaiting: …** line under it. The item also shows in the **Awaiting confirmation** panel on the right.
 - **Tick "This blocks the task"** only when you really can't continue. The task then moves to **Blocked until confirmed** (red). It isn't carried forward, and it comes back to Today, in progress, when the last blocking item is confirmed.
 - A task can wait on several things. Each one has its own **✓ Confirmed** (with an optional answer), **Partly** (log what's confirmed, narrow down what's left) and **⋯** (edit, or "not needed any more").
+- **Added one by mistake?** Click **✕** on the line or card → **Remove — added by mistake** (deleted completely), or **Not needed any more** (closed, kept in history). CLI: `wd unwait 12 --mistake`.
 - When a follow-up date is due you get one alert per day, the card turns red, and the Waiting count in the header turns red. An item quiet for 14 days is flagged "quiet" (change the number in Settings). **Waiting** in the top menu groups everything by person.
 
 ## F. Setup & usage
@@ -221,6 +222,10 @@ wd export -f md -o ~/Desktop/diary.md   ·   wd backup   ·   wd open
 5. **Write diary notes** in the side panel (or with `wd note '…'`): decisions, blockers, who said what.
 6. **~18:00, the EOD summary** lists what got done, what's still open (it carries forward automatically) and what came up.
 7. **Fridays:** look at **Review** for the week. At month end, switch to **Month**. **Export → Markdown** gives you a shareable diary.
+
+### Documents (attachments)
+Attach files (PDF, images, Office files, mails… up to 25 MB each) to a **task** (⋯ → Attach a document, or the task page's **Documents** section), to an **update** (📎 next to the update box — text is optional), or to an **awaiting confirmation** (when adding it, or as proof when you click ✓ Confirmed / Partly). Rows show 📎 N; the task page lists every file with what it belongs to. CLI: `wd attach 12 ~/Downloads/signoff.pdf`, and `wd show 12` lists them.
+Files are stored in `data/attachments/` and copied to `data/backups/attachments/` by the nightly backup.
 
 ### Data & backups
 - DB: `data/workdiary.db` (change the location with `WORKDIARY_DATA` in `.env`; a synced folder like iCloud Drive or OneDrive works).

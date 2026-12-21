@@ -29,6 +29,7 @@ def export_json(c: sqlite3.Connection) -> str:
         "task_events": tasks.rows(c, "SELECT * FROM task_events ORDER BY id"),
         "task_updates": tasks.rows(c, "SELECT * FROM task_updates ORDER BY id"),
         "confirmations": tasks.rows(c, "SELECT * FROM confirmations ORDER BY id"),
+        "attachments": tasks.rows(c, "SELECT * FROM attachments ORDER BY id"),
         "days": tasks.rows(c, "SELECT * FROM day_entries ORDER BY date"),
     }, indent=2, ensure_ascii=False)
 
@@ -107,4 +108,23 @@ def backup_db(dest_dir: Path | None = None, keep: int = 30) -> Path:
         src.close()
     for old in sorted(dest_dir.glob("workdiary-*.db"))[:-keep]:
         old.unlink()
+    mirror_attachments(dest_dir / "attachments")
     return dest
+
+
+def mirror_attachments(dest: Path) -> int:
+    """Copy attached documents that aren't in the backup folder yet (files never change once stored, so
+    copying new ones is enough). Files deleted in the app are kept in the backup on purpose."""
+    import shutil
+    src = config.DATA_DIR / "attachments"
+    n = 0
+    if not src.is_dir():
+        return 0
+    for f in src.rglob("*"):
+        if f.is_file():
+            target = dest / f.relative_to(src)
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, target)
+                n += 1
+    return n
