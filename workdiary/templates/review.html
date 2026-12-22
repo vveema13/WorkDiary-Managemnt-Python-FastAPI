@@ -16,6 +16,21 @@
   </div>
 </div>
 
+<section class="sec status-update" id="status-update">
+  <div class="sec-head"><h2>📝 Status update</h2>
+    <div class="btn-row">
+      <button type="button" class="btn small primary" id="copy-status">Copy text</button>
+      <form method="post" action="/review/send"><input type="hidden" name="period" value="{{ period }}">
+        <input type="hidden" name="start" value="{{ st.start.isoformat() }}">
+        <button class="btn small" title="Send it to yourself on your notification channels">Send to me</button></form>
+    </div>
+  </div>
+  <div class="sec-body">
+    <p class="muted small">Ready to paste into an email or Teams message. Edit it here first if you like; your changes aren't saved.</p>
+    <textarea id="status-text" rows="{{ [rep.text.count('\n') + 1, 24] | min }}" spellcheck="true">{{ rep.text }}</textarea>
+  </div>
+</section>
+
 <div class="stats">
   <div class="stat"><b class="ok">{{ st.done }}</b><span>completed</span></div>
   <div class="stat"><b>{{ st.added }}</b><span>tasks added</span></div>
@@ -52,4 +67,13 @@
   <div class="sec-body tags-row">{% for tag, n in st.by_tag %}<a class="chip" href="/search?q=%23{{ tag }}">#{{ tag }} <b>{{ n }}</b></a>{% endfor %}</div>
 </section>
 {% endif %}
+<script>
+  document.getElementById('copy-status').addEventListener('click', async e => {
+    const ta = document.getElementById('status-text');
+    try { await navigator.clipboard.writeText(ta.value); }
+    catch (_) { ta.select(); document.execCommand('copy'); }
+    e.target.textContent = 'Copied ✓';
+    setTimeout(() => { e.target.textContent = 'Copy text'; }, 1800);
+  });
+</script>
 {% endblock %}

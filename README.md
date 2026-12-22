@@ -119,6 +119,21 @@ The mail is sent from your own mailbox, with no SMTP and no password in `.env`.
 ### Email: option 3, any other SMTP (Gmail App Password, Brevo/Mailjet free tier…)
 Change `SMTP_HOST`/`SMTP_PORT`/user/password. Port 465 uses implicit SSL; anything else uses STARTTLS.
 
+### Browser notifications (desktop and phone)
+No setup apart from one click. Open **Settings → Browser notifications → Turn on in this browser**, allow the
+browser's prompt, then press **Send test**. Do it once on each computer or phone you use. **Remove** takes a
+device off the list.
+- They arrive while the browser is running, even if the Work Diary tab is closed.
+- **Android (Chrome):** works on the phone as it is.
+- **iPhone/iPad:** Apple only allows it for an *installed* app served over **https**. On a phone at home
+  over `http://` it won't work. It will once the app runs on a server with https (see "Running it on a server").
+- A copy sent to a browser that was uninstalled or reset fails quietly, and that browser is removed from the list.
+
+### Install as an app (PWA)
+Chrome/Edge on a computer: the **install icon** in the address bar (or ⋮ → *Install Work Diary*) opens it in its own
+window with its own Dock icon. Phone: browser menu → **Add to Home Screen**. It is the same site, so all data stays
+on the server and nothing works offline.
+
 ### macOS notifications
 On by default, with no setup. They show up as coming from "Script Editor". If they don't appear, enable notifications
 for it in **System Settings → Notifications**.
@@ -132,8 +147,12 @@ workdiary/
   config.py      paths, .env loading
   db.py          schema, connections, settings
   tasks.py       ★ core: capture parsing, CRUD, carry-forward, day views, search, stats
+  auth.py        accounts, passwords, sessions, approval
+  milestones.py  milestones · attachments.py documents
+  recurring.py   repeating tasks · tasktemplates.py templates · report.py status update
+  push.py        browser (Web Push) notifications
   digest.py      builds morning / EOD / due / per-task messages (channel-agnostic)
-  notify.py      renders + sends: email (SMTP/webhook), Teams Adaptive Card, macOS
+  notify.py      renders + sends: browser push, email (SMTP/webhook), Teams Adaptive Card, macOS
   scheduler.py   jobs, dedupe log, catch-up, APScheduler wiring
   export.py      JSON / CSV / Markdown export, SQLite backup
   web.py         FastAPI routes
@@ -216,6 +235,7 @@ tail -f ~/Library/Logs/workdiary.log
 | `!pin` | pin it: stays on Today's plan every day until done |
 | `!wait` | waiting for a confirmation; work continues (add details from the ⏳ panel) |
 | `!blocked` | blocked until confirmed |
+| `every:day` `every:weekday` `every:mon,thu` `every:month:1` `every:month:last` | repeat it (see Repeating tasks) |
 
 Before the **plan cutoff** (default 11:00), captures count as *planned*. After it they're tagged **⚡ came up today**.
 On the web, both buttons are always there. In the CLI, use `wd plan …` or `wd add -u …` to choose explicitly.
@@ -273,6 +293,31 @@ Break a task into stages and tick them off: **More → Add milestones**, then ty
 - **Reminders:** 🔔 *Remind me* on a milestone sends a one-off reminder at the date/time you pick, with an optional note.
 - **Change the order:** drag the ⠿ handle, or use ↑ ↓, in the checklist under the task or on the task page. **Insert a step:** ＋ on any milestone adds a new one right after it, or pick **Where** (start / end / after a milestone) when adding several. The checklist closes when you click elsewhere or press Esc.
 - Ticks are written to the task's timeline (task page). CLI: `wd ms 12 "A -> B -> C"`, `wd ms 12` (list), `wd ms-done 12` (next one), `wd ms-done 12 3 --on 2026-12-20`, `--undo`.
+
+### Repeating tasks
+For work that comes back, such as a weekly report or a monthly invoice run. Open the task, go to **↻ Repeat** and
+choose *Every day*, *Every weekday*, *Weekly on…* (tick the days) or *Monthly on day…* (1–31 or the last day), with
+an optional *Until* date. You can also type it while adding: `Weekly status report every:fri`.
+- On each repeat day a new copy appears on that day's plan, marked **↻ Every Fri**.
+- Each copy takes its title, notes, tags, priority and milestone names from the **latest** copy. To change the
+  ones still to come, edit the latest copy.
+- **No pile-up:** if the previous copy isn't done (or dropped) yet, it carries forward and no new copy is made.
+- **Stop repeating** (on the task page or on ☰ → *Repeating tasks*) ends it. Copies already made stay.
+- CLI: `wd repeat 12 mon,thu`, `wd repeat 12 month:last --until 2027-06-30`, `wd repeat 12 off`.
+
+### Task templates
+Save a task you do again and again, such as a new bot vendor with milestones *Bot dev → SIP → Testing → UAT →
+Go-live*: **More › Save as template**, or **📋 Save as a template** on the task page. Saving with the same name
+updates the template.
+To use one, type the new title in the add box, then **📋 Templates** → pick one. You get a new task with the same
+notes, tags, priority and milestones (all un-ticked). If the box is empty, the template's own title is used.
+Manage them from ☰ → *Templates*. CLI: `wd template`, `wd template save 12 -n "Bot onboarding"`, `wd template use 2 -n "Onboard Gnani"`.
+
+### Status update (weekly summary)
+**Review** shows a ready-to-paste **📝 Status update** for the week (or month) you're looking at. It lists what
+was done, milestones reached, work in progress (with milestone progress and the latest update), what you're
+waiting on and from whom, and what's coming up next week. Edit it in the box if you like, then **Copy text** and
+paste it into email or Teams. **Send to me** sends it to your own notification channels. Use ‹ › to pick another week.
 
 ### Pinned updates
 Hover any update under a task and click **📌** to pin it: pinned updates always show at the top of the task (highlighted), however many newer updates come after them. Click 📌 again to unpin. The task page has **📌 Pin / Unpin** on every update. CLI: `wd show 12` lists update ids as `[uN]`, then `wd pin-update N` (or `--off`).

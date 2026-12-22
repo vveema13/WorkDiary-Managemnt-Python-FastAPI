@@ -10,13 +10,32 @@
   <section class="sec">
     <div class="sec-head"><h2>Notification channels</h2></div>
     <div class="sec-body">
-      {% set chans = [('email', '📧 Email'), ('teams', '💬 Microsoft Teams')] + ([('macos', '🔔 macOS notification')] if me.role == 'admin' else []) %}
+      {% set chans = [('browser', '🔔 Browser notifications'), ('email', '📧 Email'), ('teams', '💬 Microsoft Teams')] + ([('macos', '🖥️ macOS notification')] if me.role == 'admin' else []) %}
       {% for ch, label in chans %}
       <div class="chan">
         <label class="check"><input type="checkbox" name="notify_{{ ch }}" value="1" {{ 'checked' if s['notify_' + ch] == '1' }}> {{ label }}</label>
         <span class="muted small chan-status">{{ status[ch] }}</span>
         <button class="btn small" formaction="/settings/test" name="channel" value="{{ ch }}" formnovalidate>Send test</button>
       </div>
+      {% if ch == 'browser' %}
+      <div class="push-box">
+        <div class="push-row">
+          <button type="button" class="btn small primary" id="push-on" hidden>Turn on in this browser</button>
+          <button type="button" class="btn small" id="push-off" hidden>Turn off in this browser</button>
+          <span class="muted small" id="push-msg" aria-live="polite"></span>
+        </div>
+        {% if devices %}
+        <ul class="push-devices">
+          {% for d in devices %}
+          <li><span>{{ d.device or 'Browser' }}</span>
+            <span class="muted small">added {{ d.created_at[:10] }}{% if d.last_ok_at %} · last delivered {{ d.last_ok_at[:16] }}{% endif %}{% if d.last_error %} · <span class="warn">last error: {{ d.last_error[:80] }}</span>{% endif %}</span>
+            <button class="btn ghost small" formaction="/push/device/{{ d.id }}/delete" formnovalidate>Remove</button></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        <p class="muted small">Pop-ups from your browser, even with Work Diary closed, as long as the browser is running. Turn it on in each browser or phone you use. On iPhone, first add Work Diary to the Home Screen (Share › Add to Home Screen) and open it from there; this needs the app on https://.</p>
+      </div>
+      {% endif %}
       {% endfor %}
       <div class="grid chan-targets">
         <label>Email to <input type="text" name="email_to" value="{{ s.email_to }}" placeholder="{{ s._account_email }}" autocomplete="email">
@@ -87,4 +106,44 @@
   </table>
   {% else %}<p class="empty pad">Nothing sent yet.</p>{% endif %}
 </section>
+<script>
+(async () => {
+  const on = document.getElementById('push-on'), off = document.getElementById('push-off'), out = document.getElementById('push-msg');
+  const say = t => { out.textContent = t; };
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    say(window.isSecureContext ? "This browser can't show notifications from websites."
+                               : 'Browser notifications need the app on https:// (or http://localhost).');
+    return;
+  }
+  const b64 = s => { const p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/'));
+                     return Uint8Array.from(r, c => c.charCodeAt(0)); };
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  on.hidden = !!sub; off.hidden = !sub;
+  if (sub) say('On in this browser.');
+  else if (Notification.permission === 'denied') say('Notifications are blocked for this site. Allow them from the 🔒 icon in the address bar, then reload.');
+  on.addEventListener('click', async () => {
+    on.disabled = true;
+    try {
+      if (await Notification.requestPermission() !== 'granted')
+        return say('Not allowed. Allow notifications from the 🔒 icon in the address bar, then try again.');
+      say('Setting up this browser… the first time this can take up to a minute.');
+      const { key } = await (await fetch('/push/key')).json();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(key) });
+      const r = await fetch('/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                 body: JSON.stringify({ subscription: sub }) });
+      if (!r.ok) return say("Couldn't save this browser: " + (await r.text()));
+      location.href = '/settings?msg=' + encodeURIComponent('🔔 Browser notifications are on. Press “Send test” to try.');
+    } catch (err) { say("Couldn't turn on: " + err.message); }
+    finally { on.disabled = false; }
+  });
+  off.addEventListener('click', async () => {
+    await fetch('/push/unsubscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                       body: JSON.stringify({ endpoint: sub.endpoint }) });
+    await sub.unsubscribe();
+    location.href = '/settings?msg=' + encodeURIComponent('Browser notifications off in this browser');
+  });
+})();
+</script>
 {% endblock %}

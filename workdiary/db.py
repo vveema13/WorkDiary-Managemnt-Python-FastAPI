@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL,
   completed_at  TEXT,
-  next_step     TEXT NOT NULL DEFAULT ''            -- the very next action (shown under the task)
+  next_step     TEXT NOT NULL DEFAULT '',           -- the very next action (shown under the task)
+  recurrence_id INTEGER                             -- set on copies of a repeating task (recurrences.id)
 );
 """
 # status 'waiting' = the task is BLOCKED until an open blocking confirmation is resolved.
@@ -69,6 +70,40 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+-- Repeating tasks: when a task comes back. Each copy is a normal task with tasks.recurrence_id = id.
+CREATE TABLE IF NOT EXISTS recurrences (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  rule       TEXT NOT NULL,             -- daily | weekdays | weekly:mon,thu | monthly:15 | monthly:last
+  start_date TEXT NOT NULL,
+  until      TEXT,
+  active     INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+-- Task templates: a saved task (+ milestone names, one per line) to start new tasks from.
+CREATE TABLE IF NOT EXISTS task_templates (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  priority    TEXT NOT NULL DEFAULT 'medium',
+  tags        TEXT NOT NULL DEFAULT '',
+  milestones  TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL
+);
+-- Browsers that agreed to show notifications (Web Push). One row per browser/device.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint   TEXT NOT NULL UNIQUE,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  device     TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  last_ok_at TEXT,
+  last_error TEXT
+);
 -- Each person's own preferences (schedule, channels, where to send).
 CREATE TABLE IF NOT EXISTS user_settings (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -178,6 +213,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "notify_email": "0",
     "notify_teams": "0",
     "notify_macos": "1",
+    "notify_browser": "0",
     "morning_time": "09:00",
     "eod_time": "18:00",
     "due_alert_time": "11:00",
@@ -198,6 +234,7 @@ NEW_USER_SETTINGS = {"notify_email": "0", "notify_teams": "0", "notify_macos": "
 # Columns added after the first release: (table, column, DDL). Applied to existing databases on startup.
 MIGRATIONS = [
     ("tasks", "user_id", "ALTER TABLE tasks ADD COLUMN user_id INTEGER REFERENCES users(id)"),
+    ("tasks", "recurrence_id", "ALTER TABLE tasks ADD COLUMN recurrence_id INTEGER"),
     ("reminder_log", "user_id", "ALTER TABLE reminder_log ADD COLUMN user_id INTEGER"),
     ("tasks", "pinned", "ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
     ("tasks", "remind_note", "ALTER TABLE tasks ADD COLUMN remind_note TEXT"),
@@ -398,6 +435,7 @@ def get_settings(c: sqlite3.Connection) -> dict[str, str]:
                                                       (uid(c),))})
     me = c.execute("SELECT email, role FROM users WHERE id = ?", (uid(c),)).fetchone()
     s["_account_email"], s["_role"] = (me["email"], me["role"]) if me else ("", "user")
+    s["_uid"] = str(uid(c))
     return s
 
 

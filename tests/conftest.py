@@ -11,6 +11,7 @@ def tmp_db(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.db")
     monkeypatch.setattr(config, "BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setattr(config, "VAPID_KEY_PATH", tmp_path / "vapid_private.pem")
     monkeypatch.setenv("WORKDIARY_NO_SCHEDULER", "1")
     for var in ("WD_USER", "EMAIL_TO", "TEAMS_WEBHOOK_URL", "EMAIL_WEBHOOK_URL", "SMTP_USER"):
         monkeypatch.delenv(var, raising=False)        # never reach real inboxes / Teams from tests

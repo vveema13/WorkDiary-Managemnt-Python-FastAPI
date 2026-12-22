@@ -119,14 +119,19 @@ workdiary/                  the application (a Python "package")
                             search, history, stats. Most features start here.
   milestones.py             milestones on a task: add/insert, reorder, done dates, warnings, reminders
   attachments.py            uploaded documents: save to disk, list, delete, "documents in one place"
+  recurring.py              repeating tasks: rules (every Mon/Thu, monthly…), making each day's copy
+  tasktemplates.py          task templates: save a task + its milestone names, start new tasks from it
+  report.py                 the "Status update" text on the Review page
+  push.py                   browser (Web Push) notifications: keys, subscribed devices, sending
   digest.py                 builds notification messages (morning digest, end of day, reminders) as data
-  notify.py                 sends a message: email (SMTP or webhook), Teams (webhook), macOS pop-up
+  notify.py                 sends a message: browser push, email (SMTP or webhook), Teams (webhook), macOS pop-up
   scheduler.py              background jobs: per-user digests, due alerts, reminders, nightly backup
   export.py                 JSON / CSV / Markdown export, database backup
   web.py                    every web page and button (routes), the sign-in gate, Jinja filters
   cli.py                    the `wd` command
   templates/                Jinja HTML. base.html = page frame; _macros.html = reusable pieces (task row, menus…)
   static/style.css          all styling
+  static/sw.js, manifest.webmanifest, icons/   browser notifications + "install as an app"
 tests/
   conftest.py               test setup: fresh database per test, one admin user (id 1), signed_in() helper
   test_core.py              logic tests (tasks, milestones, reminders, migrations…)

@@ -332,6 +332,9 @@
       <summary class="mi">🏁&nbsp; Add milestones…</summary>
       {{ ms_add_form(t, here) }}
     </details>
+    <form method="post" action="/task/{{ t.id }}/save-template">{{ hidden_next(here) }}
+      <button class="mi">📋&nbsp; Save as template</button>
+    </form>
     <details class="sub">
       <summary class="mi">📎&nbsp; Attach a document…</summary>
       <form method="post" action="/task/{{ t.id }}/attachments" enctype="multipart/form-data" class="wform">{{ hidden_next(here) }}
@@ -378,6 +381,7 @@
       {% if ctx in ('upcoming', 'search') %}<span>{{ t.plan_date | short }}</span>{% endif %}
       {% if t.carry_count %}<span class="m-warn" title="Moved forward to a later day {{ t.carry_count }} time(s)">Carried over {{ t.carry_count }}×</span>{% endif %}
       {% if t.source == 'unplanned' %}<span title="Not planned; it came up during the day">⚡ Came up</span>{% endif %}
+      {% if t.repeat %}<span class="repeat" title="Repeating task: a new copy appears on each of these days">↻ {{ t.repeat }}</span>{% endif %}
       {% if t.moved_to %}<span>Moved to {{ t.moved_to | short }}</span>{% endif %}
       {% if t.status == 'done' and t.completed_at and ctx != 'done' %}<span>Done {{ t.completed_at | short }}</span>{% endif %}
       {% for tag in t.tags.split(',') if tag %}<a class="tag" href="/search?q=%23{{ tag }}">#{{ tag }}</a>{% endfor %}

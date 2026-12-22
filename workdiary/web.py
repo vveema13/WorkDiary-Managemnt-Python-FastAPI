@@ -109,7 +109,7 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 COOKIE = "wd_session"
 _current: ContextVar[dict | None] = ContextVar("wd_user", default=None)
-PUBLIC = ("/login", "/register", "/static/")
+PUBLIC = ("/login", "/register", "/static/", "/sw.js", "/manifest.webmanifest")
 
 
 def get_db():
@@ -174,7 +174,7 @@ class AuthGate:
                 message["headers"] = headers + [(k, v) for k, v in SECURITY_HEADERS if k not in have]
             await send(message)
 
-        if path.startswith("/static/"):
+        if path.startswith("/static/") or path in ("/sw.js", "/manifest.webmanifest"):
             return await self.inner(scope, receive, send)
         if request.method not in ("GET", "HEAD", "OPTIONS") and not _same_origin(request):
             return await PlainTextResponse("Blocked: this form was sent from another website.", 403)(
@@ -259,7 +259,9 @@ def day_page(request: Request, d: str | None = None):
     with get_db() as c:
         v = tasks.day_view(c, day)
         src = tasks.default_source(c)
-    return _render(request, "day.html", v=v, default_source=src,
+        from . import tasktemplates
+        tpls = tasktemplates.list_all(c)
+    return _render(request, "day.html", v=v, default_source=src, tpls=tpls,
                    prev=(day - timedelta(days=1)).isoformat(), next=(day + timedelta(days=1)).isoformat())
 
 
@@ -613,10 +615,12 @@ def task_edit(request: Request, task_id: int, next: str = "/"):
         attachments.attach_files(c, [t])
         milestones.attach(c, [t])
         ms_sources = milestones.sources(c, task_id)
+        from . import recurring
+        repeat = recurring.for_task(c, task_id)
         merge_opts = tasks.rows(c, f"SELECT id, title FROM tasks WHERE {db.mine(c)} AND id != ? AND status IN ('pending','in_progress','waiting') "
                                    "ORDER BY plan_date DESC, id DESC LIMIT 100", (task_id,))
     return _render(request, "edit.html", t=t, events=events, updates=updates, confs=confs, next=next,
-                   ms_sources=ms_sources, merge_opts=merge_opts)
+                   ms_sources=ms_sources, merge_opts=merge_opts, repeat=repeat, weekdays=WEEKDAYS)
 
 
 @app.post("/task/{task_id}")
@@ -675,9 +679,11 @@ def review_page(request: Request, period: str = "week", start: str | None = None
     s, e = tasks.period_bounds(period, _iso(start) or tasks.today())
     prev_anchor = s - timedelta(days=1)
     next_anchor = e + timedelta(days=1)
+    from . import report
     with get_db() as c:
         st = tasks.stats(c, s, e)
-    return _render(request, "review.html", st=st, period=period,
+        rep = report.build(c, s, e)
+    return _render(request, "review.html", st=st, period=period, rep=rep,
                    prev=tasks.period_bounds(period, prev_anchor)[0].isoformat(),
                    next=next_anchor.isoformat())
 
@@ -689,8 +695,10 @@ def settings_page(request: Request):
     with get_db() as c:
         s = get_settings(c)
         recent = tasks.rows(c, "SELECT * FROM reminder_log WHERE user_id = ? ORDER BY id DESC LIMIT 15", (db.uid(c),))
+        from . import push
+        devices = push.devices(c)
     return _render(request, "settings.html", s=s, weekdays=WEEKDAYS, status=notify.channel_status(s),
-                   smtp_ok=notify.smtp_configured(),
+                   smtp_ok=notify.smtp_configured(), devices=devices,
                    runs=jobs.next_runs(request.app.state.scheduler), recent=recent,
                    scheduler_on=request.app.state.scheduler is not None)
 
@@ -707,6 +715,7 @@ def settings_save(request: Request,
                   notify_email: Annotated[str, Form()] = "",
                   notify_teams: Annotated[str, Form()] = "",
                   notify_macos: Annotated[str, Form()] = "",
+                  notify_browser: Annotated[str, Form()] = "",
                   email_to: Annotated[str, Form()] = "",
                   teams_webhook: Annotated[str, Form()] = "",
                   clear_teams: Annotated[str, Form()] = ""):
@@ -731,7 +740,8 @@ def settings_save(request: Request,
               "waiting_stale_days": str(waiting_stale_days), "email_to": email_to,
               "notify_email": "1" if notify_email else "0",
               "notify_teams": "1" if notify_teams else "0",
-              "notify_macos": "1" if notify_macos and current_user()["role"] == "admin" else "0"}
+              "notify_macos": "1" if notify_macos and current_user()["role"] == "admin" else "0",
+              "notify_browser": "1" if notify_browser else "0"}
     if hook:                      # blank = keep the saved link (it is never sent back to the page)
         values["teams_webhook"] = hook
     if clear_teams:
@@ -981,3 +991,155 @@ def users_action(user_id: int, action: str, new_password: Annotated[str, Form()]
     if action == "approve":
         _in_background(_tell_user_approved, u["name"], u["email"])
     return _redirect("/admin/users", f"{u['name']} {done}")
+
+
+# --------------------------------------------------------------------------- browser notifications + installable app
+
+@app.get("/sw.js")
+def service_worker():
+    """Served from the root so it controls the whole site (push notifications, install as an app)."""
+    return FileResponse(HERE / "static" / "sw.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(HERE / "static" / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/push/key")
+def push_key():
+    from . import push
+    return {"key": push.public_key()}
+
+
+@app.post("/push/subscribe")
+async def push_subscribe(request: Request):
+    from . import push
+    try:
+        body = await request.json()
+        ua = request.headers.get("user-agent", "")
+        device = _device_name(ua)
+        def save():
+            with get_db() as c:
+                push.subscribe(c, body.get("subscription") or {}, device)
+                set_settings(c, {"notify_browser": "1"})
+        await run_in_threadpool(save)
+    except (ValueError, AttributeError) as e:
+        return Response(f'{{"error": "{e}"}}', status_code=400, media_type="application/json")
+    return {"ok": True, "device": device}
+
+
+@app.post("/push/unsubscribe")
+async def push_unsubscribe(request: Request):
+    from . import push
+    body = await request.json()
+    def drop():
+        with get_db() as c:
+            push.unsubscribe(c, str(body.get("endpoint") or ""))
+    await run_in_threadpool(drop)
+    return {"ok": True}
+
+
+@app.post("/push/device/{sub_id}/delete")
+def push_device_delete(sub_id: int):
+    from . import push
+    with get_db() as c:
+        push.remove_device(c, sub_id)
+    return _redirect("/settings", "Browser removed from notifications")
+
+
+def _device_name(ua: str) -> str:
+    """'Chrome on Mac', 'Safari on iPhone'… for the Settings list."""
+    ua_l = ua.lower()
+    os_ = next((n for k, n in (("iphone", "iPhone"), ("ipad", "iPad"), ("android", "Android"),
+                               ("mac os", "Mac"), ("windows", "Windows"), ("linux", "Linux")) if k in ua_l), "device")
+    br = next((n for k, n in (("edg/", "Edge"), ("chrome/", "Chrome"), ("firefox/", "Firefox"),
+                              ("safari/", "Safari")) if k in ua_l), "Browser")
+    return f"{br} on {os_}"
+
+
+# --------------------------------------------------------------------------- repeating tasks
+
+@app.post("/task/{task_id}/repeat")
+def task_repeat(task_id: int, kind: Annotated[str, Form()], days: Annotated[list[str], Form()] = [],
+                month_day: Annotated[str, Form()] = "", until: Annotated[str, Form()] = "",
+                next: Annotated[str, Form()] = "/"):
+    from . import recurring
+    if kind == "weekly":
+        rule = ",".join(d for d in WEEKDAYS if d in days)
+        if not rule:
+            return _redirect(next, "⚠️ Tick at least one day of the week")
+    elif kind == "monthly":
+        rule = f"month:{month_day or 'x'}"
+    else:
+        rule = kind
+    out = {}
+    def go(c):
+        out["label"] = recurring.set_repeat(c, task_id, rule, until)
+    r = _act(go, next, "")
+    return r if "label" not in out else _redirect(next, f"↻ #{task_id} repeats: {out['label']}")
+
+
+@app.post("/task/{task_id}/repeat/stop")
+def task_repeat_stop(task_id: int, next: Annotated[str, Form()] = "/"):
+    from . import recurring
+    return _act(lambda c: recurring.stop(c, task_id), next, f"#{task_id} stopped repeating")
+
+
+@app.get("/repeating")
+def repeating_page(request: Request):
+    from . import recurring
+    with get_db() as c:
+        rules = recurring.list_rules(c)
+    return _render(request, "repeating.html", rules=rules)
+
+
+@app.post("/review/send")
+def review_send(period: Annotated[str, Form()] = "week", start: Annotated[str, Form()] = ""):
+    from . import report
+    period = "month" if period == "month" else "week"
+    s, e = tasks.period_bounds(period, _iso(start) or tasks.today())
+    back = f"/review?period={period}&start={s.isoformat()}"
+    with get_db() as c:
+        msg = report.as_message(report.build(c, s, e))
+        settings = get_settings(c)
+    res = notify.send(msg, settings)
+    if not res:
+        return _redirect(back, "⚠️ No channels are switched on. Pick one in Settings.")
+    errs = {k: v for k, v in res.items() if v}
+    return _redirect(back, f"⚠️ Some channels failed: {errs}" if errs else f"✅ Status update sent via {', '.join(res)}")
+
+
+# --------------------------------------------------------------------------- task templates
+
+@app.post("/task/{task_id}/save-template")
+def task_save_template(task_id: int, name: Annotated[str, Form()] = "", next: Annotated[str, Form()] = "/"):
+    from . import tasktemplates
+    return _act(lambda c: tasktemplates.save_from_task(c, task_id, name), next, "📋 Saved as a template")
+
+
+@app.post("/templates/{tpl_id}/use")
+def template_use(tpl_id: int, title: Annotated[str, Form()] = "", text: Annotated[str, Form()] = "",
+                 day: Annotated[str, Form()] = "", next: Annotated[str, Form()] = "/"):
+    title = title or text                       # from the add box: what you typed becomes the title
+    from . import tasktemplates
+    out = {}
+    def go(c):
+        out["id"] = tasktemplates.use(c, tpl_id, title, day or None)
+    r = _act(go, next, "")
+    return r if "id" not in out else _redirect(next, f"📋 Added #{out['id']} from the template")
+
+
+@app.post("/templates/{tpl_id}/delete")
+def template_delete(tpl_id: int, next: Annotated[str, Form()] = "/templates"):
+    from . import tasktemplates
+    return _act(lambda c: tasktemplates.delete(c, tpl_id), next, "Template deleted")
+
+
+@app.get("/templates")
+def templates_page(request: Request):
+    from . import tasktemplates
+    with get_db() as c:
+        items = tasktemplates.list_all(c)
+    return _render(request, "templates.html", items=items)

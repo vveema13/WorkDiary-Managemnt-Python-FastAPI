@@ -13,7 +13,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from . import auth, digest, export, milestones, notify, tasks
+from . import auth, digest, export, milestones, notify, recurring, tasks
 from .db import get_db, get_settings, mine, uid
 
 log = logging.getLogger("workdiary.scheduler")
@@ -159,6 +159,10 @@ def run_schedules(now: datetime | None = None) -> None:
     for u in _user_ids(None):
         with get_db(u) as c:
             s = get_settings(c)
+            try:
+                recurring.materialize(c, now.date())      # today's repeating tasks exist before any digest
+            except Exception:
+                log.exception("repeating tasks failed for user %s", u)
         if not is_workday(s, now.date()):
             continue
         for key, job, fn in (("morning_time", "morning", run_morning), ("due_alert_time", "due", run_due_alerts),

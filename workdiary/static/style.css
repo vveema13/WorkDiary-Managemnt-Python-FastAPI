@@ -788,3 +788,27 @@ header.top { position: relative; }
 @media (max-width: 720px) {
   header.top .usermenu { position: absolute; top: 6px; right: 10px; margin: 0; }
 }
+/* ---------- browser notifications ---------- */
+.push-box { margin: 4px 0 10px 28px; }
+.push-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.push-devices { list-style: none; margin: 8px 0 0; padding: 0; }
+.push-devices li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 5px 0; border-top: 1px solid var(--line); }
+.push-devices li > span:first-child { font-weight: 600; font-size: .88rem; }
+.push-devices .btn { margin-left: auto; }
+[hidden] { display: none !important; }
+.push-box { margin: 0 0 6px 28px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+/* ---------- repeating tasks ---------- */
+.repeat { color: var(--accent); font-weight: 600; }
+.repeat-form { display: flex; flex-direction: column; gap: 10px; }
+.repeat-kinds, .repeat-opts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.repeat-opts label:not(.check) { display: inline-flex; gap: 6px; align-items: center; }
+/* ---------- status update ---------- */
+.status-update .sec-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.status-update .btn-row { display: flex; gap: 6px; }
+#status-text { width: 100%; font: 13px/1.5 ui-monospace, Menlo, monospace; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--hover); color: var(--text); resize: vertical; }
+/* ---------- templates ---------- */
+.tpl-pop .pop { width: 320px; }
+.tpl-pop .mi { display: block; width: 100%; text-align: left; }
+.tpl-pop .mi-sub { display: block; white-space: normal; }
+.tpl-save input { flex: 1; max-width: 380px; }

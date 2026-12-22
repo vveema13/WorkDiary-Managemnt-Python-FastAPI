@@ -138,6 +138,7 @@ class Capture:
     remind_at: str | None = None
     pinned: bool = False
     waiting: str | None = None  # None | "track" (work continues) | "block"
+    repeat: str | None = None   # 'every:mon' etc. → recurring.set_repeat
 
 
 def parse_capture(text: str, base: date | None = None, now: datetime | None = None) -> Capture:
@@ -146,6 +147,7 @@ def parse_capture(text: str, base: date | None = None, now: datetime | None = No
     words: list[str] = []
     tags: list[str] = []
     prio, due, plan, remind_time, remind_abs, pinned, waiting = "medium", None, None, None, None, False, None
+    repeat = None
     for tok in text.split():
         low = tok.lower()
         if low in _PRIO_TOKENS:
@@ -169,6 +171,9 @@ def parse_capture(text: str, base: date | None = None, now: datetime | None = No
         if low.startswith("due:") and (d := parse_day(low[4:], base)):
             due = d
             continue
+        if low.startswith("every:") and len(low) > 6:
+            repeat = low
+            continue
         if low.startswith("on:") and (d := parse_day(low[3:], base)):
             plan = d
             continue
@@ -189,6 +194,7 @@ def parse_capture(text: str, base: date | None = None, now: datetime | None = No
         remind_at=remind_at,
         pinned=pinned,
         waiting=waiting,
+        repeat=repeat,
     )
 
 
@@ -211,6 +217,9 @@ def capture(
 ) -> int:
     base = base or today()
     cap = parse_capture(text, base)
+    if cap.repeat:
+        from . import recurring
+        recurring.parse_rule(cap.repeat)          # a typo fails here, before anything is saved
     if due:
         d = parse_day(due, base)
         if not d:
@@ -233,6 +242,9 @@ def capture(
     )
     if cap.waiting:  # details (what / who / trigger) can be filled in from the ⏳ panel
         add_confirmation(c, tid, blocking=cap.waiting == "block")
+    if cap.repeat:
+        from . import recurring
+        recurring.set_repeat(c, tid, cap.repeat)
     return tid
 
 
@@ -799,6 +811,9 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
     t0 = today()
     day = day or t0
     d = day.isoformat()
+    if day == t0:
+        from . import recurring
+        recurring.materialize(c, day)            # today's copies of repeating tasks
     v = DayView(day=day, is_today=day == t0, is_past=day < t0, notes=get_notes(c, d))
 
     M = mine(c)
@@ -850,8 +865,9 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
     attach_updates(c, v.pinned + v.blocked + v.overdue + v.carried + v.planned + v.done + v.moved_out + v.came_up + v.upcoming)
     from . import attachments
     attachments.attach_files(c, everything, v.waiting)
-    from . import milestones
+    from . import milestones, recurring
     milestones.attach(c, everything, day)
+    recurring.attach(c, everything)
     return v
 
 

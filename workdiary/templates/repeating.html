@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Repeating tasks · Work Diary{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Repeating tasks</h1>
+  <p class="muted">Tasks that come back on their own. Open one to change when it repeats or stop it.</p>
+</div>
+<section class="sec">
+  {% if rules %}
+  <ul class="ulist">
+    {% for r in rules %}
+    <li class="urow">
+      <div class="uwho"><a href="/task/{{ r.latest.id }}?next=/repeating"><b>{{ r.latest.title }}</b></a>
+        <div class="small"><span class="repeat">↻ {{ r.label }}</span>{% if r.until %}<span class="muted">until {{ r.until | short }}</span>{% endif %}
+          <span class="muted">next: {% for d in r.next %}{{ d.isoformat() | short }}{{ ', ' if not loop.last }}{% endfor %}</span></div>
+      </div>
+      <form method="post" action="/task/{{ r.latest.id }}/repeat/stop"><input type="hidden" name="next" value="/repeating">
+        <button class="btn small">Stop repeating</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty pad">Nothing repeats yet. Open a task and use <b>↻ Repeat</b>, or add one like <code>Weekly report every:mon</code>.</p>
+  {% endif %}
+</section>
+{% endblock %}

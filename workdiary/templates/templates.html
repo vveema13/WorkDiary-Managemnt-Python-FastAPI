@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Templates · Work Diary{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Task templates</h1>
+  <p class="muted">Saved tasks you start new work from. Save one from a task's <b>More</b> menu or task page.</p>
+</div>
+<section class="sec">
+  {% if items %}
+  <ul class="ulist">
+    {% for tp in items %}
+    <li class="urow">
+      <div class="uwho"><b>{{ tp.name }}</b>{% if tp.name != tp.title %} <span class="muted">{{ tp.title }}</span>{% endif %}
+        <div class="small">{% if tp.ms_list %}<span>🏁 {{ tp.ms_list | join(' → ') }}</span>{% else %}<span class="muted">no milestones</span>{% endif %}
+          {% for tag in tp.tags.split(',') if tag %}<span class="tag">#{{ tag }}</span>{% endfor %}</div>
+      </div>
+      <div class="uact">
+        <form method="post" action="/templates/{{ tp.id }}/use"><input type="hidden" name="next" value="/">
+          <button class="btn small primary">Add to today</button></form>
+        <form method="post" action="/templates/{{ tp.id }}/delete" onsubmit="return confirm('Delete template {{ tp.name | e }}? Tasks made from it stay.')">
+          <button class="btn small danger">Delete</button></form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty pad">No templates yet. Open a task you'll do again (for example a project with milestones), then <b>More › Save as template</b>.</p>
+  {% endif %}
+</section>
+{% endblock %}

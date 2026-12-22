@@ -812,6 +812,48 @@ def serve(host: Annotated[str, typer.Option()] = config.HOST,
     uvicorn.run("workdiary.web:app", host=host, port=port, log_level="info")
 
 
+# --------------------------------------------------------------------------- repeating tasks
+
+@app.command("repeat")
+def repeat_cmd(task_id: int,
+               rule: Annotated[str, typer.Argument(help="day | weekday | mon,thu | month:15 | month:last | off")],
+               until: Annotated[Optional[str], typer.Option("--until", help="last day, YYYY-MM-DD")] = None):
+    """Make a task repeat:  wd repeat 7 mon   ·   wd repeat 7 month:last   ·   wd repeat 7 off"""
+    from . import recurring
+    try:
+        with get_db() as c:
+            if rule == "off":
+                recurring.stop(c, task_id)
+                _ok(f"#{task_id} stopped repeating")
+                return
+            _ok(f"↻ #{task_id} repeats: {recurring.set_repeat(c, task_id, rule, until)}")
+    except (LookupError, ValueError) as e:
+        _fail(str(e))
+
+
+@app.command("template")
+def template_cmd(action: Annotated[str, typer.Argument(help="list | save | use | delete")] = "list",
+                 ref: Annotated[Optional[str], typer.Argument(help="save: task id · use/delete: template id")] = None,
+                 name: Annotated[Optional[str], typer.Option("--name", "-n", help="save: template name · use: task title")] = None):
+    """Task templates:  wd template · wd template save 7 -n 'Bot onboarding' · wd template use 2"""
+    from . import tasktemplates
+    try:
+        with get_db() as c:
+            if action == "list":
+                for tp in tasktemplates.list_all(c):
+                    typer.echo(f"  {tp['id']:>3}  {tp['name']}" + (f"  🏁 {' → '.join(tp['ms_list'])}" if tp["ms_list"] else ""))
+            elif action == "save" and ref:
+                _ok(f"📋 Saved template #{tasktemplates.save_from_task(c, int(ref), name or '')}")
+            elif action == "use" and ref:
+                _ok(f"📋 Added #{tasktemplates.use(c, int(ref), name or '')}")
+            elif action == "delete" and ref:
+                _ok(f"Deleted template {tasktemplates.delete(c, int(ref))}")
+            else:
+                _fail("Use: wd template [list] | save TASK_ID [-n NAME] | use TEMPLATE_ID [-n TITLE] | delete TEMPLATE_ID")
+    except (LookupError, ValueError) as e:
+        _fail(str(e))
+
+
 # --------------------------------------------------------------------------- accounts
 
 def _ask_password() -> str:

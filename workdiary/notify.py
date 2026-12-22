@@ -174,7 +174,17 @@ def send_macos(msg: Message, settings: dict) -> None:
     )
 
 
-CHANNELS = {"email": send_email, "teams": send_teams, "macos": send_macos}
+def send_browser(msg: Message, settings: dict) -> None:
+    from urllib.parse import urlsplit
+    from . import push
+    if not settings.get("_uid"):
+        raise RuntimeError("No user for browser notifications")
+    parts = urlsplit(msg.link or "/")
+    push.send_to_user(int(settings["_uid"]), msg.title, msg.summary or "",
+                      url=(parts.path or "/") + (f"?{parts.query}" if parts.query else ""), tag=msg.kind)
+
+
+CHANNELS = {"email": send_email, "teams": send_teams, "macos": send_macos, "browser": send_browser}
 
 
 def enabled_channels(settings: dict) -> list[str]:
@@ -195,7 +205,17 @@ def channel_status(settings: dict) -> dict[str, str]:
         "email": email,
         "teams": "webhook link saved" if hook else "add your Teams webhook link below",
         "macos": "available" if sys.platform == "darwin" else "not a Mac",
+        "browser": _browser_status(settings),
     }
+
+
+def _browser_status(settings: dict) -> str:
+    if not settings.get("_uid"):
+        return ""
+    from .db import get_db
+    with get_db(int(settings["_uid"])) as c:
+        n = c.execute("SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?", (int(settings["_uid"]),)).fetchone()[0]
+    return f"on in {n} browser{'s' if n != 1 else ''}" if n else "not turned on in any browser yet"
 
 
 def send(msg: Message, settings: dict | None = None, channels: list[str] | None = None) -> dict[str, str | None]:

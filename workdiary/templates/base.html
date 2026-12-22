@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Work Diary{% endblock %}</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0b7a75">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Work Diary">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📓</text></svg>">
 </head>
 <body>
@@ -30,6 +36,8 @@
       <span class="who-name">{{ me.name.split(' ')[0] }}</span>{% if nav_pending_users %}<span class="navcount alert" title="{{ nav_pending_users }} registration(s) waiting for approval">{{ nav_pending_users }}</span>{% endif %}</summary>
     <div class="pop menu">
       <div class="mi-head"><b>{{ me.name }}</b><span class="muted small">{{ me.email }}</span></div>
+      <a class="mi" href="/repeating">↻ Repeating tasks</a>
+      <a class="mi" href="/templates">📋 Templates</a>
       <a class="mi" href="/account">Account &amp; password</a>
       {% if me.role == 'admin' %}<a class="mi" href="/admin/users">Users{% if nav_pending_users %} <span class="navcount alert">{{ nav_pending_users }}</span>{% endif %}<span class="mi-sub">Approve registrations, manage accounts</span></a>{% endif %}
       <form method="post" action="/logout"><button class="mi">Sign out</button></form>
@@ -53,6 +61,8 @@
   {% block content %}{% endblock %}
 </main>
 <script>
+  // Lets the browser offer "Install app" and receive notifications (see /sw.js).
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   // "/" focuses quick capture (or search when there's no capture box).
   document.addEventListener('keydown', e => {
     if (e.key !== '/' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;

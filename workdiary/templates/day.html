@@ -29,6 +29,19 @@
             title="{{ 'Log something that came up today, outside the plan' if src == 'unplanned' else 'Add it to the plan for this day' }}">
       {{ '⚡ Came up' if src == 'unplanned' else 'Add to plan' }}</button>
   {% endfor %}
+  {% if tpls %}
+  <details class="pop-wrap tpl-pop">
+    <summary class="act" title="Start a task from one of your templates (with its milestones)">📋 <span class="act-l">Templates</span></summary>
+    <div class="pop menu">
+      <div class="mi-label">New task from a template</div>
+      {% for tp in tpls %}
+      <button class="mi" formaction="/templates/{{ tp.id }}/use" formnovalidate name="tpl" value="{{ tp.id }}">{{ tp.name }}
+        <span class="mi-sub">{% if tp.ms_list %}🏁 {{ tp.ms_list | join(' → ') }}{% else %}{{ tp.title }}{% endif %}</span></button>
+      {% endfor %}
+      <p class="mi-note">Text typed in the box becomes the new task's title. <a href="/templates">Manage templates</a></p>
+    </div>
+  </details>
+  {% endif %}
   <details class="pop-wrap hint-pop">
     <summary class="act" title="Shortcuts you can type into the task text" aria-label="Shortcuts">? <span class="act-l">Tips</span></summary>
     <div class="pop wide hint">
@@ -40,6 +53,7 @@
         <tr><td><code>on:tomorrow</code></td><td>plan it for another day</td></tr>
         <tr><td><code>@15:30</code> <code>@30m</code></td><td>reminder</td></tr>
         <tr><td><code>!pin</code></td><td>pin it to Today</td></tr>
+        <tr><td><code>every:mon</code> <code>every:weekday</code> <code>every:month:1</code></td><td>repeat it</td></tr>
         <tr><td><code>!wait</code></td><td>waiting for a confirmation (work continues)</td></tr>
         <tr><td><code>!blocked</code></td><td>blocked until confirmed</td></tr>
       </table>
