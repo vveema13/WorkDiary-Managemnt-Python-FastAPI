@@ -111,8 +111,50 @@ def delete_task_files(task_id: int) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# Every file with where it came from: source = 'task' | 'update' | 'confirmation', plus that item's text.
+_LISTING = """
+SELECT a.*, t.title AS task_title, t.status AS task_status,
+       CASE WHEN a.confirmation_id IS NOT NULL THEN 'confirmation'
+            WHEN a.update_id IS NOT NULL THEN 'update' ELSE 'task' END AS source,
+       COALESCE(cf.what, u.text, '') AS source_text, cf.status AS source_status
+FROM attachments a
+JOIN tasks t ON t.id = a.task_id
+LEFT JOIN task_updates u ON u.id = a.update_id
+LEFT JOIN confirmations cf ON cf.id = a.confirmation_id
+"""
+
+
 def for_task(c: sqlite3.Connection, task_id: int) -> list[dict]:
-    return rows(c, "SELECT * FROM attachments WHERE task_id = ? ORDER BY id DESC", (task_id,))
+    """A task's files, newest first, with their source."""
+    return rows(c, _LISTING + "WHERE a.task_id = ? ORDER BY a.id DESC", (task_id,))
+
+
+def library(c: sqlite3.Connection, q: str = "", kind: str = "") -> list[dict]:
+    """All files across tasks (newest first), optionally filtered by file name / task title and file kind."""
+    where, args = [], []
+    if q.strip():
+        where.append("(a.filename LIKE ? OR t.title LIKE ? OR COALESCE(cf.what, u.text, '') LIKE ?)")
+        args += [f"%{q.strip()}%"] * 3
+    exts = KINDS.get(kind)
+    if exts:
+        where.append("(" + " OR ".join("lower(a.filename) LIKE ?" for _ in exts) + ")")
+        args += [f"%.{e}" for e in exts]
+    sql = _LISTING + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY a.id DESC"
+    return rows(c, sql, args)
+
+
+KINDS = {
+    "pdf": ["pdf"],
+    "image": ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"],
+    "office": ["doc", "docx", "xls", "xlsx", "csv", "ppt", "pptx"],
+    "mail": ["eml", "msg"],
+    "text": ["txt", "md", "log", "json"],
+}
+
+
+def kind_of(filename: str) -> str:
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    return next((k for k, exts in KINDS.items() if ext in exts), "other")
 
 
 def human_size(n: int) -> str:
@@ -133,7 +175,7 @@ def attach_files(c: sqlite3.Connection, tasks_: list[dict], confirmations: list[
     by_task: dict[int, list[dict]] = {}
     if task_ids:
         ids = list(task_ids)
-        for a in rows(c, f"SELECT * FROM attachments WHERE task_id IN ({','.join('?' * len(ids))}) ORDER BY id", ids):
+        for a in rows(c, _LISTING + f"WHERE a.task_id IN ({','.join('?' * len(ids))}) ORDER BY a.id", ids):
             by_task.setdefault(a["task_id"], []).append(a)
     for t in tasks_:
         files = by_task.get(t["id"], [])

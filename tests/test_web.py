@@ -131,7 +131,7 @@ def test_waiting_flow_web():
         assert "⏳ Awaiting:</b> Which IVR selection goes to the BOT" in plan  # with the line under it
         panel = home.split('id="waiting"')[1]
         assert "Which IVR selection goes to the BOT" in panel and "follow up now" in panel and "after UAT" in panel
-        assert "1 to chase" in home and 'class="navcount alert"' in home
+        assert "<b>1</b> to chase" in home and 'class="navcount alert"' in home
         assert "Ubona" in client.get("/waiting").text
 
         client.post("/confirmation/1/partial", data={"note": "Options 1-2 done", "remaining": "Option 3", "next": "/"})
@@ -225,8 +225,72 @@ def test_pin_update_web():
         r = client.post("/update/1/pin", data={"next": "/"}, follow_redirects=False)
         assert "pinned" in r.headers["location"]
         home = client.get("/").text
-        assert 'class="upd-list pinned-list"' in home and "Important: vendor contact is Radhe" in home.split("older update")[0]
+        assert 'class=" pinned clamp-2"' in home and "Important: vendor contact is Radhe" in home.split("older update")[0]
         assert "📌 Pinned" in client.get("/task/1").text
         r = client.post("/update/1/pin", data={"next": "/"}, follow_redirects=False)
         assert "unpinned" in r.headers["location"]
         assert client.post("/update/99/pin", data={"next": "/"}).status_code == 404
+
+
+def test_documents_in_one_place():
+    with TestClient(app) as client:
+        r = client.post("/capture", data={"text": "SIP trunking #ubona", "source": "planned", "next": "/"},
+                        files=[("files", ("kickoff.pdf", b"%PDF", "application/pdf"))], follow_redirects=False)
+        assert "file" in r.headers["location"]                                   # attached at creation
+        client.post("/task/1/update", data={"text": "Shared IVR map", "next": "/"},
+                    files=[("files", ("ivr-map.png", b"\x89PNG", "image/png"))])
+        client.post("/task/1/confirmations", data={"what": "Which IVR → BOT", "next": "/"},
+                    files=[("files", ("question.eml", b"mail", "message/rfc822"))])
+        client.post("/capture", data={"text": "Other task", "source": "planned"},
+                    files=[("files", ("budget.xlsx", b"x", "application/octet-stream"))])
+        home = client.get("/").text
+        assert 'class="pop-wrap docs-pop"' in home and "Manage on task page" in home   # per-task list on the row
+        page = client.get("/documents").text
+        assert "4 documents in 2 tasks" in page
+        for name in ("kickoff.pdf", "ivr-map.png", "question.eml", "budget.xlsx"):
+            assert name in page
+        assert "💬 Shared IVR map" in page and "⏳ Which IVR → BOT" in page and "on the task" in page
+        only = client.get("/documents", params={"kind": "image"}).text
+        assert "ivr-map.png" in only and "kickoff.pdf" not in only
+        found = client.get("/documents", params={"q": "other"}).text
+        assert "budget.xlsx" in found and "kickoff.pdf" not in found and "1 of 4" in found
+        # a bad file at creation doesn't leave a half-made task
+        import workdiary.attachments as att
+        old = att.MAX_BYTES; att.MAX_BYTES = 3
+        try:
+            r = client.post("/capture", data={"text": "Should not exist", "next": "/"},
+                            files=[("files", ("big.bin", b"xxxxx", "application/octet-stream"))], follow_redirects=False)
+        finally:
+            att.MAX_BYTES = old
+        assert "%E2%9A%A0" in r.headers["location"] or "⚠" in r.headers["location"]
+        assert "Should not exist" not in client.get("/").text
+
+
+def test_milestones_web():
+    with TestClient(app) as client:
+        client.post("/capture", data={"text": "Ubona BOT", "source": "planned"})
+        r = client.post("/task/1/milestones", data={"text": "Bot development -> SIP trunking -> Testing", "next": "/"},
+                        follow_redirects=False)
+        assert "3+milestone" in r.headers["location"]
+        home = client.get("/").text
+        assert "0 of 3" in home and "Next: <b>Bot development</b>" in home and "Mark done" in home
+        client.post("/milestone/1/done", data={"done": "1", "next": "/"})
+        home = client.get("/").text
+        assert "1 of 3" in home and "Next: <b>SIP trunking</b>" in home
+        page = client.get("/task/1").text
+        assert 'id="milestones"' in page and "Warn" in page and "Remind me" in page
+        client.post("/milestone/2/edit", data={"title": "SIP trunk setup", "target_date": "2020-01-01",
+                                               "done_date": "", "warn_days": "3", "next": "/"})
+        assert "Late: target was" in client.get("/").text
+        r = client.post("/milestone/2/remind", data={"at": "2030-01-01T09:30", "note": "ping Ops", "next": "/"},
+                        follow_redirects=False)
+        assert "reminder+set" in r.headers["location"]
+        assert "🔔" in client.get("/").text
+        r = client.post("/milestone/2/edit", data={"warn_days": "abc", "next": "/"}, follow_redirects=False)
+        assert "%E2%9A%A0" in r.headers["location"] or "⚠" in r.headers["location"]
+        client.post("/capture", data={"text": "OZ BOT", "source": "planned"})
+        assert "Copy milestones" in client.get("/task/2").text
+        client.post("/task/2/milestones/copy", data={"from_task": "1", "next": "/"})
+        assert "0 of 3" in client.get("/").text
+        client.post("/milestone/3/delete", data={"next": "/"})
+        assert "milestones" in client.get("/export/json").text

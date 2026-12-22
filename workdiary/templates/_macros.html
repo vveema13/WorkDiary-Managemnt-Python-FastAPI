@@ -1,9 +1,9 @@
 {#
   Visual language (same everywhere)
-    priority : 3px stripe on the row's left (red high · amber medium · grey low) + small HIGH tag
+    priority : red stripe + "High priority" tag on high tasks only (medium is the normal case: no mark)
     status   : no pill = to do · blue "In progress" · red "Blocked" · green "Done"
     waiting  : purple "⏳ Awaiting …" line under the task (work continues) · red "⛔ Blocked on …" (task stopped)
-    controls : ✓ circle on the left; ⏰ 📌 ⋯ on the right (faint until you hover the row)
+    controls : ✓ circle on the left; labelled Update / Remind / Pin / More buttons on the right
 #}
 
 {% macro status_pill(t) -%}
@@ -14,7 +14,7 @@
 {%- endmacro %}
 
 {% macro prio_label(t) -%}
-  {% if t.priority == 'high' %}<span class="plabel high">HIGH</span>{% elif t.priority == 'low' %}<span class="plabel low">low</span>{% endif %}
+  {% if t.priority == 'high' %}<span class="plabel high">High priority</span>{% elif t.priority == 'low' %}<span class="plabel low">Low priority</span>{% endif %}
 {%- endmacro %}
 
 {% macro hidden_next(here) %}<input type="hidden" name="next" value="{{ here }}">{% endmacro %}
@@ -29,38 +29,129 @@
 {% if files %}<div class="files">{% for a in files %}<a class="file" href="/attachment/{{ a.id }}" target="_blank" rel="noopener" title="{{ a.filename }} · {{ a.size | filesize }}">📎 {{ a.filename }}</a>{% endfor %}</div>{% endif %}
 {%- endmacro %}
 
+{% macro file_icon(a) -%}
+{{ {'pdf': '📕', 'image': '🖼️', 'office': '📊', 'mail': '✉️', 'text': '📄'}.get(a.filename | filekind, '📎') }}
+{%- endmacro %}
+
+{% macro file_source(a) -%}
+  {%- if a.source == 'confirmation' -%}<span class="src src-conf" title="Attached to a confirmation">⏳ {{ a.source_text | truncate(70) }}</span>
+  {%- elif a.source == 'update' -%}<span class="src src-upd" title="Attached to an update">💬 {{ a.source_text | truncate(70) }}</span>
+  {%- else -%}<span class="src src-task">on the task</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro docs_pop(t, here) -%}
+<details class="pop-wrap docs-pop">
+  <summary class="m-files" title="See every document attached to this task">📎 {{ t.file_count }} document{{ 's' if t.file_count != 1 }}</summary>
+  <div class="pop wide">
+    <div class="pop-title">Documents · {{ t.title | truncate(50) }}</div>
+    <ul class="doc-list">
+      {% for a in t.files | reverse %}
+      <li><a href="/attachment/{{ a.id }}" target="_blank" rel="noopener" class="doc-name">{{ file_icon(a) }} {{ a.filename }}</a>
+        <a class="doc-dl" href="/attachment/{{ a.id }}?download=1" title="Download">⬇</a>
+        <div class="doc-meta">{{ file_source(a) }} · {{ a.size | filesize }} · {{ a.created_at | when }}</div></li>
+      {% endfor %}
+    </ul>
+    <a class="pop-foot" href="/task/{{ t.id }}?next={{ here | urlencode }}#files">Manage on task page</a>
+  </div>
+</details>
+{%- endmacro %}
+
+{# ---------- milestones ---------- #}
+{% macro ms_date(m) -%}
+  {%- if m.done_at -%}<span class="ms-d done">Done {{ m.done_at | short }}{% if m.done_late %} <span class="ms-late-note">(target was {{ m.target_date | short }})</span>{% endif %}</span>
+  {%- elif m.late -%}<span class="ms-d late">Late: target was {{ m.target_date | short }}</span>
+  {%- elif m.due_today -%}<span class="ms-d today">Target today</span>
+  {%- elif m.target_date and m.days_left is not none and m.days_left <= m.warn_days -%}<span class="ms-d today">{{ m.days_left }} day{{ 's' if m.days_left > 1 }} left, target {{ m.target_date | short }}</span>
+  {%- elif m.target_date -%}<span class="ms-d">Target {{ m.target_date | short }}</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro ms_tick(m, here) -%}
+  <form method="post" action="/milestone/{{ m.id }}/done" class="ms-tickf">{{ hidden_next(here) }}
+    <input type="hidden" name="done" value="{{ '0' if m.done_at else '1' }}">
+    <button class="ms-chk {{ 'on' if m.done_at }}" title="{{ 'Done. Click to mark not done.' if m.done_at else 'Mark this milestone done (today)' }}"
+            aria-label="{{ 'Mark not done' if m.done_at else 'Mark done' }}: {{ m.title }}">✓</button></form>
+{%- endmacro %}
+
+{# Progress strip under a task: one segment per milestone, the next one named, and a quick "Mark done". #}
+{% macro ms_strip(t, here, live) -%}
+{% if t.ms_total %}
+<div class="ms-row">
+  <details class="ms">
+    <summary class="ms-sum" title="Show all milestones">
+      <span class="ms-flag">🏁</span>
+      <span class="ms-bar" aria-hidden="true">{% for m in t.milestones %}<i class="{{ 'd' if m.done_at }}{{ ' cur' if m.is_current }}{{ ' late' if m.late }}"></i>{% endfor %}</span>
+      <span class="ms-count">{{ t.ms_done }} of {{ t.ms_total }}</span>
+      {% if t.ms_current %}<span class="ms-next">Next: <b>{{ t.ms_current.title }}</b> {{ ms_date(t.ms_current) }}</span>
+      {% else %}<span class="ms-next all">All milestones done</span>{% endif %}
+    </summary>
+    <ol class="ms-list">
+      {% for m in t.milestones %}
+      <li class="{{ 'done' if m.done_at }}{{ ' cur' if m.is_current }}{{ ' late' if m.late }}">
+        {{ ms_tick(m, here) }}<span class="ms-n">{{ m.n }}</span><span class="ms-t">{{ m.title }}</span>
+        {%- if m.reminder_set %}<span class="ms-bell" title="Reminder {{ m.remind_at | when }}{{ ': ' ~ m.remind_note if m.remind_note }}">🔔 {{ m.remind_at | when_short }}</span>{% endif %}{{ ms_date(m) }}
+      </li>
+      {% endfor %}
+    </ol>
+    <a class="ms-edit" href="/task/{{ t.id }}?next={{ here | urlencode }}#milestones">Edit milestones, dates and order</a>
+  </details>
+  {% if live and t.ms_current %}
+  <form method="post" action="/milestone/{{ t.ms_current.id }}/done" class="ms-quick">{{ hidden_next(here) }}<input type="hidden" name="done" value="1">
+    <button class="act" title="Mark “{{ t.ms_current.title }}” done today">✓ <span class="act-l">Mark done</span></button></form>
+  {% endif %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro ms_add_form(t, here) -%}
+<form method="post" action="/task/{{ t.id }}/milestones" class="wform ms-add">{{ hidden_next(here) }}
+  <label>Milestones, in order
+    <textarea name="text" rows="3" required placeholder="Bot development -> SIP trunking -> Testing -> UAT sign-off -> Go live"></textarea></label>
+  <p class="muted small">Separate them with -> or put one per line. They're added after any existing ones.</p>
+  <button class="btn primary small">Add milestones</button>
+</form>
+{%- endmacro %}
+
 {% macro upd_pin(u, here) -%}
   <form method="post" action="/update/{{ u.id }}/pin" class="upd-pin">{{ hidden_next(here) }}
-    <button class="icon{{ ' on' if u.pinned }}" title="{{ 'Unpin this update' if u.pinned else 'Pin — always show under the task' }}"
+    <button class="icon{{ ' on' if u.pinned }}" title="{{ 'Unpin this update' if u.pinned else 'Pin this update so it always shows' }}"
             aria-label="{{ 'Unpin update' if u.pinned else 'Pin update' }}">📌</button></form>
 {%- endmacro %}
 
-{% macro upd_item(u, here, cls='') -%}
-  <li class="{{ cls }}{{ ' pinned' if u.pinned }}"><time>{{ u.at | when }}</time><span class="upd-body">{{ u.text }}{{ file_chips(u.files) }}</span>{{ upd_pin(u, here) }}</li>
+{# One update: time column + text. `clamp` = how many lines to show until clicked (0 = all). #}
+{% macro upd_item(u, here, cls='', clamp=0) -%}
+  <li class="{{ cls }}{{ ' pinned' if u.pinned }}{{ ' clamp-%d' % clamp if clamp }}">
+    <time datetime="{{ u.at }}" title="{{ u.at | when }}{{ ' · pinned' if u.pinned }}">{% if u.pinned %}<span class="pin-mark">📌</span>{% endif %}{{ u.at | stamp }}</time>
+    <div class="upd-body"><span class="upd-text">{{ u.text }}</span>{{ file_chips(u.files) }}</div>
+    {{ upd_pin(u, here) }}
+  </li>
 {%- endmacro %}
 
+{#
+  Updates under a task stay a fixed size however many there are:
+  pinned ones (2 lines each), the latest (2 lines), the next few (1 line each); the rest fold away.
+  Click a shortened update to read all of it.
+#}
 {% macro updates_block(t, here) -%}
-  {% if t.pinned_updates %}
-    <ul class="upd-list pinned-list">{% for u in t.pinned_updates %}{{ upd_item(u, here) }}{% endfor %}</ul>
-  {% endif %}
-  {% if t.recent_updates %}
-    <ul class="upd-list">
-      {% for u in t.recent_updates %}{{ upd_item(u, here, 'latest' if loop.first else '') }}{% endfor %}
-    </ul>
+  {% set rest = t.recent_updates[1:] %}
+  {% if t.pinned_updates or t.recent_updates %}
+  <ul class="upd-list">
+    {% for u in t.pinned_updates %}{{ upd_item(u, here, '', 2) }}{% endfor %}
+    {% for u in t.recent_updates[:1] %}{{ upd_item(u, here, 'latest', 2) }}{% endfor %}
+    {% for u in rest %}{{ upd_item(u, here, '', 1) }}{% endfor %}
+  </ul>
   {% endif %}
   {% if t.older_updates %}
-    <details class="older">
-      <summary>{{ t.older_updates | length }} older update{{ 's' if t.older_updates | length > 1 }}</summary>
-      <ul class="upd-list">{% for u in t.older_updates %}{{ upd_item(u, here) }}{% endfor %}</ul>
-    </details>
+  <details class="older">
+    <summary>Show {{ t.older_updates | length }} older update{{ 's' if t.older_updates | length > 1 }}</summary>
+    <ul class="upd-list">{% for u in t.older_updates %}{{ upd_item(u, here) }}{% endfor %}</ul>
+  </details>
   {% endif %}
 {%- endmacro %}
 
-{# ⏰ popover: presets + custom + clear. Shows the time on the button when armed. #}
 {% macro remind_pop(t, here) -%}
 {% set armed = t.remind_at and not t.reminded_at %}
 <details class="pop-wrap">
-  <summary class="icon {{ 'on' if armed }}" title="{{ 'Reminder ' ~ (t.remind_at | when) ~ ' — click to change' if armed else 'Set a reminder' }}" aria-label="Reminder">⏰{% if armed %}<span class="rtime">{{ t.remind_at | when_short }}</span>{% endif %}</summary>
+  <summary class="act {{ 'on' if armed }}" title="{{ 'Reminder set for ' ~ (t.remind_at | when) ~ '. Click to change.' if armed else 'Get a reminder about this task' }}" aria-label="Reminder">⏰ <span class="act-l">{% if armed %}<span class="rtime">{{ t.remind_at | when_short }}</span>{% else %}Remind{% endif %}</span></summary>
   <div class="pop">
     <div class="pop-title">Remind me</div>
     <form method="post" action="/task/{{ t.id }}/remind" class="presets">{{ hidden_next(here) }}
@@ -171,7 +262,7 @@
 {# ⋯ menu for an open task: everything except done / reminder / pin #}
 {% macro task_menu(t, here) -%}
 <details class="pop-wrap">
-  <summary class="icon" title="More actions" aria-label="More actions">⋯</summary>
+  <summary class="act" title="Start, wait for a confirmation, attach, move, edit or drop" aria-label="More actions">⋯ <span class="act-l">More</span></summary>
   <div class="pop menu">
     {% if t.status in ('pending', 'in_progress') %}
     <form method="post" action="/task/{{ t.id }}/status">{{ hidden_next(here) }}
@@ -184,13 +275,17 @@
       {{ confirmation_form(t, here) }}
     </details>
     <details class="sub">
+      <summary class="mi">🏁&nbsp; Add milestones…</summary>
+      {{ ms_add_form(t, here) }}
+    </details>
+    <details class="sub">
       <summary class="mi">📎&nbsp; Attach a document…</summary>
       <form method="post" action="/task/{{ t.id }}/attachments" enctype="multipart/form-data" class="wform">{{ hidden_next(here) }}
         <div class="file-row">{{ file_pick('Choose files') }}</div>
         <button class="btn primary small">Upload</button>
       </form>
     </details>
-    <div class="mi-label">Move to</div>
+    <div class="mi-label">Move to another day</div>
     <form method="post" action="/task/{{ t.id }}/move" class="mrow">{{ hidden_next(here) }}
       {% if t.plan_date != today_iso() %}<button class="btn small" name="to" value="today">Today</button>{% endif %}
       <button class="btn small" name="to" value="tomorrow">Tomorrow</button>
@@ -213,38 +308,39 @@
 {% set live = t.status in ('pending', 'in_progress', 'waiting') %}
 <li class="task p-{{ t.priority }} st-{{ t.status }} {{ 'is-pinned' if t.pinned and live }}" id="t{{ t.id }}">
   <form method="post" action="/task/{{ t.id }}/status" class="chkf">{{ hidden_next(here) }}
-    {% if t.status == 'done' %}<button class="chk on" name="status" value="pending" title="Mark not done" aria-label="Mark not done">✓</button>
+    {% if t.status == 'done' %}<button class="chk on" name="status" value="pending" title="Done. Click to reopen." aria-label="Mark not done">✓</button>
     {% elif t.status == 'dropped' %}<button class="chk" name="status" value="pending" title="Reopen" aria-label="Reopen">↺</button>
-    {% else %}<button class="chk" name="status" value="done" title="Mark done" aria-label="Mark done">✓</button>{% endif %}
+    {% else %}<button class="chk" name="status" value="done" title="Mark as done" aria-label="Mark done">✓</button>{% endif %}
   </form>
   <div class="body">
     <div class="tline">
-      <a class="title" href="/task/{{ t.id }}?next={{ here | urlencode }}">{{ t.title }}</a>
+      <a class="title" href="/task/{{ t.id }}?next={{ here | urlencode }}" title="Open task details">{{ t.title }}</a>
       {{ prio_label(t) }}
       {{ status_pill(t) }}
     </div>
     {% set meta_bits %}
-      {% if t.due_date %}<span class="due {{ 'late' if live and t.due_date < today_iso() else ('today' if live and t.due_date == today_iso() else '') }}">due {{ t.due_date | short }}</span>{% endif %}
-      {% if ctx == 'carried' %}<span class="m-warn">{{ age(t.plan_date) }}</span>{% endif %}
+      {% if t.due_date %}<span class="due {{ 'late' if live and t.due_date < today_iso() else ('today' if live and t.due_date == today_iso() else '') }}">Due {{ t.due_date | short }}</span>{% endif %}
+      {% if ctx == 'carried' %}<span class="m-warn">Planned {{ age(t.plan_date) }}</span>{% endif %}
       {% if ctx in ('upcoming', 'search') %}<span>{{ t.plan_date | short }}</span>{% endif %}
-      {% if t.carry_count %}<span class="m-warn" title="Times carried forward">↩ {{ t.carry_count }}×</span>{% endif %}
-      {% if t.source == 'unplanned' %}<span>⚡ came up</span>{% endif %}
-      {% if t.moved_to %}<span>→ {{ t.moved_to | short }}</span>{% endif %}
-      {% if t.status == 'done' and t.completed_at and ctx != 'done' %}<span>done {{ t.completed_at | short }}</span>{% endif %}
+      {% if t.carry_count %}<span class="m-warn" title="Moved forward to a later day {{ t.carry_count }} time(s)">Carried over {{ t.carry_count }}×</span>{% endif %}
+      {% if t.source == 'unplanned' %}<span title="Not planned; it came up during the day">⚡ Came up</span>{% endif %}
+      {% if t.moved_to %}<span>Moved to {{ t.moved_to | short }}</span>{% endif %}
+      {% if t.status == 'done' and t.completed_at and ctx != 'done' %}<span>Done {{ t.completed_at | short }}</span>{% endif %}
       {% for tag in t.tags.split(',') if tag %}<a class="tag" href="/search?q=%23{{ tag }}">#{{ tag }}</a>{% endfor %}
-      {% if t.file_count %}<a class="m-files" href="/task/{{ t.id }}?next={{ here | urlencode }}#files" title="Attached documents">📎 {{ t.file_count }}</a>{% endif %}
+      {% if t.file_count %}{{ docs_pop(t, here) }}{% endif %}
     {% endset %}
     {% if meta_bits | trim %}<div class="meta">{{ meta_bits }}</div>{% endif %}
+    {{ ms_strip(t, here, live) }}
     {% if live %}{{ confirm_lines(t, here) }}{% endif %}
-    {% if t.next_step and live %}<div class="next-line">➜ {{ t.next_step }}</div>{% endif %}
+    {% if t.next_step and live %}<div class="next-line"><span class="next-k">Next</span> {{ t.next_step }}</div>{% endif %}
     {% if t.description %}<div class="desc">{{ t.description }}</div>{% endif %}
     {{ updates_block(t, here) }}
     {% if live %}
-      <details class="add-update">
-        <summary>+ Add update</summary>
+      <details class="add-update" id="upd-{{ t.id }}">
+        <summary>Add an update</summary>
         <form method="post" action="/task/{{ t.id }}/update" enctype="multipart/form-data" class="upd-form">{{ hidden_next(here) }}
-          <input name="text" autocomplete="off" placeholder="What's the latest? Enter to save" aria-label="Update text">
-          <div class="upd-tools">{{ file_pick() }}<button class="btn small primary">Save</button></div>
+          <input name="text" autocomplete="off" placeholder="What's the latest? Press Enter to save" aria-label="Update text">
+          <div class="upd-tools">{{ file_pick() }}<button type="button" class="btn small ghost upd-cancel">Cancel</button><button class="btn small primary">Save update</button></div>
         </form>
       </details>
     {% endif %}
@@ -253,12 +349,13 @@
   <div class="actions">
     {% if ctx == 'carried' %}
       <form method="post" action="/task/{{ t.id }}/move">{{ hidden_next(here) }}<input type="hidden" name="to" value="today">
-        <button class="btn small to-today" title="Move into today's plan">→ Today</button></form>
+        <button class="btn small to-today" title="Move into today's plan">Move to today</button></form>
     {% endif %}
+    <button type="button" class="act" data-update="upd-{{ t.id }}" title="Write a progress update" aria-label="Add an update">✎ <span class="act-l">Update</span></button>
     {{ remind_pop(t, here) }}
     <form method="post" action="/task/{{ t.id }}/pin">{{ hidden_next(here) }}
-      <button class="icon {{ 'on' if t.pinned }}" name="pinned" value="{{ '0' if t.pinned else '1' }}"
-              title="{{ 'Pinned — click to unpin' if t.pinned else 'Pin: keep it on Today until done' }}" aria-label="Pin">📌</button>
+      <button class="act {{ 'on' if t.pinned }}" name="pinned" value="{{ '0' if t.pinned else '1' }}"
+              title="{{ 'Pinned: stays on Today until done. Click to unpin.' if t.pinned else 'Pin: keep it on Today every day until done' }}" aria-label="Pin">📌 <span class="act-l">{{ 'Pinned' if t.pinned else 'Pin' }}</span></button>
     </form>
     {{ task_menu(t, here) }}
   </div>

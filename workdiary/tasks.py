@@ -646,6 +646,10 @@ def pin_update(c: sqlite3.Connection, update_id: int, pinned: bool | None = None
     return r["task_id"]
 
 
+def _is_milestone_note(text: str) -> bool:
+    return text.startswith(("🏁 Milestone", "↺ Milestone"))
+
+
 def attach_updates(c: sqlite3.Connection, items: list[dict], shown: int | None = None) -> list[dict]:
     """Add progress updates to each task dict (one query for the whole list).
 
@@ -667,7 +671,8 @@ def attach_updates(c: sqlite3.Connection, items: list[dict], shown: int | None =
     for t in items:
         ups = by_task.get(t["id"], [])
         t["updates"] = ups
-        rest = [u for u in ups if not u["pinned"]]
+        # milestone ticks are shown by the milestone bar; keep them out of the short list under the task
+        rest = [u for u in ups if not u["pinned"] and not _is_milestone_note(u["text"])]
         t["pinned_updates"] = [u for u in ups if u["pinned"]]
         t["recent_updates"] = rest[:shown]
         t["older_updates"] = rest[shown:]
@@ -777,6 +782,8 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
     attach_updates(c, v.pinned + v.blocked + v.overdue + v.carried + v.planned + v.done + v.moved_out + v.came_up + v.upcoming)
     from . import attachments
     attachments.attach_files(c, everything, v.waiting)
+    from . import milestones
+    milestones.attach(c, everything, day)
     return v
 
 
@@ -811,6 +818,7 @@ def search(c: sqlite3.Connection, q: str, limit: int = 200) -> tuple[list[dict],
         "          OR waiting_on LIKE :q ESCAPE '\\' OR trigger_condition LIKE :q ESCAPE '\\' "
         "          OR answer LIKE :q ESCAPE '\\') "
         "OR id IN (SELECT task_id FROM task_updates WHERE text LIKE :q ESCAPE '\\') "
+        "OR id IN (SELECT task_id FROM milestones WHERE title LIKE :q ESCAPE '\\') "
         "ORDER BY plan_date DESC, id DESC LIMIT :n",
         {"q": like, "n": limit},
     )

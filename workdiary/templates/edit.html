@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_pill, prio_label, confirmation_form, confirmation_actions, file_chips, file_pick with context %}
+{% from "_macros.html" import status_pill, prio_label, confirmation_form, confirmation_actions, file_chips, file_pick, file_icon, file_source, ms_date, ms_tick, ms_add_form with context %}
 {% block title %}#{{ t.id }} {{ t.title }} · Work Diary{% endblock %}
 {% block content %}
 {% set self_url = '/task/' ~ t.id ~ '?next=' ~ (next | urlencode) %}
@@ -8,6 +8,68 @@
   <h1>{{ t.title }} {{ prio_label(t) }} {{ status_pill(t) }}</h1>
   <p class="muted small">#{{ t.id }} · planned for {{ t.plan_date | short }}{% if t.due_date %} · due {{ t.due_date | short }}{% endif %}</p>
 </div>
+
+<section class="sec" id="milestones">
+  <div class="sec-head"><h2>🏁 Milestones<span class="count">{{ t.ms_done }} of {{ t.ms_total }}</span></h2>
+    {% if t.ms_total %}<span class="ms-bar big" aria-hidden="true">{% for m in t.milestones %}<i class="{{ 'd' if m.done_at }}{{ ' cur' if m.is_current }}{{ ' late' if m.late }}"></i>{% endfor %}</span>{% endif %}
+  </div>
+  <div class="sec-body">
+    {% if t.milestones %}
+    <ol class="ms-editor">
+      {% for m in t.milestones %}
+      <li class="{{ 'done' if m.done_at }}{{ ' cur' if m.is_current }}{{ ' late' if m.late }}">
+        {{ ms_tick(m, self_url ~ '#milestones') }}
+        <span class="ms-n">{{ m.n }}</span>
+        <form method="post" action="/milestone/{{ m.id }}/edit" class="ms-fields">
+          <input type="hidden" name="next" value="{{ self_url }}#milestones">
+          <input name="title" value="{{ m.title }}" required aria-label="Milestone name">
+          <label class="ms-lbl">Target<input type="date" name="target_date" value="{{ m.target_date or '' }}"></label>
+          <label class="ms-lbl">Done on<input type="date" name="done_date" value="{{ m.done_at[:10] if m.done_at else '' }}" max="{{ today_iso() }}"></label>
+          <label class="ms-lbl" title="Get an alert this many days before the target date, then every day until it's done">Warn<input type="number" name="warn_days" min="0" max="60" value="{{ m.warn_days }}" class="ms-warn"> days before</label>
+          <button class="btn small">Save</button>
+          {{ ms_date(m) }}
+        </form>
+        {% if not m.done_at %}
+        <details class="ms-rem">
+          <summary class="act {{ 'on' if m.reminder_set }}" title="A one-off reminder at a time you choose">🔔 <span class="act-l">{% if m.reminder_set %}{{ m.remind_at | when_short }}{% else %}Remind me{% endif %}</span></summary>
+          <form method="post" action="/milestone/{{ m.id }}/remind" class="wform ms-remf">
+            <input type="hidden" name="next" value="{{ self_url }}#milestones">
+            <label>Remind me at<input type="datetime-local" name="at" required value="{{ m.remind_at.replace(' ', 'T') if m.remind_at else '' }}"></label>
+            <label>Note (optional)<input name="note" value="{{ m.remind_note or '' }}" placeholder="e.g. Ask Ops for the test report"></label>
+            <div class="btn-row"><button class="btn primary small">Set reminder</button>
+              {% if m.remind_at %}<button class="btn small ghost" name="clear" value="1" formnovalidate>Clear</button>{% endif %}</div>
+          </form>
+        </details>
+        {% endif %}
+        <div class="ms-tools">
+          <form method="post" action="/milestone/{{ m.id }}/move"><input type="hidden" name="next" value="{{ self_url }}#milestones">
+            <button class="icon" name="step" value="-1" title="Move up" aria-label="Move up" {{ 'disabled' if loop.first }}>↑</button>
+            <button class="icon" name="step" value="1" title="Move down" aria-label="Move down" {{ 'disabled' if loop.last }}>↓</button></form>
+          <form method="post" action="/milestone/{{ m.id }}/delete" onsubmit="return confirm('Delete milestone “{{ m.title | e }}”?')">
+            <input type="hidden" name="next" value="{{ self_url }}#milestones">
+            <button class="icon remove" title="Delete milestone" aria-label="Delete milestone">✕</button></form>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="empty">No milestones yet. Break the task into stages you can tick off, each with a target date.</p>
+    {% endif %}
+    <div class="ms-adders">
+      {{ ms_add_form(t, self_url ~ '#milestones') }}
+      {% if ms_sources %}
+      <form method="post" action="/task/{{ t.id }}/milestones/copy" class="wform ms-copy">
+        <input type="hidden" name="next" value="{{ self_url }}#milestones">
+        <label>Or copy the stages of another task
+          <select name="from_task" required>
+            {% for x in ms_sources %}<option value="{{ x.id }}">#{{ x.id }} {{ x.title | truncate(50) }} ({{ x.n }} stages)</option>{% endfor %}
+          </select></label>
+        <button class="btn small">Copy milestones</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</section>
 
 {% set open_confs = confs | selectattr('status', 'equalto', 'open') | list %}
 {% set closed_confs = confs | rejectattr('status', 'equalto', 'open') | list %}
@@ -94,11 +156,9 @@
       <thead><tr><th>File</th><th>Attached to</th><th class="num">Size</th><th>Added</th><th></th></tr></thead>
       {% for a in t.files | reverse %}
       <tr>
-        <td><a href="/attachment/{{ a.id }}" target="_blank" rel="noopener">📎 {{ a.filename }}</a>
+        <td><a href="/attachment/{{ a.id }}" target="_blank" rel="noopener">{{ file_icon(a) }} {{ a.filename }}</a>
           <a class="muted small" href="/attachment/{{ a.id }}?download=1" title="Download">⬇</a></td>
-        <td class="muted">{% if a.confirmation_id %}{% set cf = confs | selectattr('id', 'equalto', a.confirmation_id) | first %}⏳ {{ cf.what if cf else 'confirmation' }}
-          {% elif a.update_id %}{% set u = updates | selectattr('id', 'equalto', a.update_id) | first %}💬 {{ (u.text if u else 'update') | truncate(60) }}
-          {% else %}task{% endif %}</td>
+        <td class="muted">{{ file_source(a) }}</td>
         <td class="num muted nowrap">{{ a.size | filesize }}</td>
         <td class="muted nowrap">{{ a.created_at | when }}</td>
         <td class="num"><form method="post" action="/attachment/{{ a.id }}/delete" onsubmit="return confirm('Delete {{ a.filename | e }}?')">

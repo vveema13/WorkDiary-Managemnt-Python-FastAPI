@@ -81,6 +81,19 @@ def waiting_line(t: dict) -> str:
     return head + ("\n    " + " · ".join(meta) if meta else "")
 
 
+def milestone_line(m: dict) -> str:
+    from .milestones import left_text
+    return (f"{PRIO_MARK.get(m['priority'], '')} 🏁 {m['title']} — {left_text(m['days_left'])} "
+            f"(target {_short(m['target_date'])}) · {m['task_title']} [{m['task_id']}]")
+
+
+def milestone_reminder(m: dict) -> Message:
+    return Message(kind="milestone", title=f"🏁 {m['title']}",
+                   summary=m.get("remind_note") or f"Milestone reminder for {m['task_title']}",
+                   sections=[Section("Milestone", [f"🏁 {m['title']} · {m['task_title']} [{m['task_id']}]"
+                                                   + (f" · target {_short(m['target_date'])}" if m.get("target_date") else "")])])
+
+
 def _nonempty(sections: list[Section], keep: set[str]) -> list[Section]:
     return [s for s in sections if s.lines or s.title in keep]
 
@@ -96,6 +109,7 @@ def morning(c: sqlite3.Connection, day: date | None = None) -> Message:
                 empty="Nothing planned yet — open the diary and plan your day."),
         Section("⛔ Blocked until confirmed", [task_line(t, day) for t in v.blocked]),
         Section("⏳ Awaiting confirmation", [waiting_line(x) for x in v.waiting]),
+        Section("🏁 Milestones due soon or late", [milestone_line(m) for m in _ms_alerts(c, day)]),
     ]
     return Message(
         kind="morning",
@@ -131,11 +145,18 @@ def eod(c: sqlite3.Connection, day: date | None = None) -> Message:
     )
 
 
-def due_alert(items: list[dict], day: date | None = None, followups: list[dict] | None = None) -> Message:
-    """Due/overdue tasks plus waiting items whose follow-up date has arrived."""
+def _ms_alerts(c, day):
+    from . import milestones
+    return milestones.alerts(c, day)
+
+
+def due_alert(items: list[dict], day: date | None = None, followups: list[dict] | None = None,
+              ms: list[dict] | None = None) -> Message:
+    """Due/overdue tasks, waiting items whose follow-up date has arrived, and milestones near/past target."""
     day = day or tasks.today()
     d = day.isoformat()
     followups = followups or []
+    ms = ms or []
     overdue = [t for t in items if t["due_date"] < d]
     due_today = [t for t in items if t["due_date"] == d]
     parts = []
@@ -143,14 +164,17 @@ def due_alert(items: list[dict], day: date | None = None, followups: list[dict] 
         parts.append(f"{len(due_today)} due today · {len(overdue)} overdue")
     if followups:
         parts.append(f"{len(followups)} confirmation(s) to chase")
+    if ms:
+        parts.append(f"{len(ms)} milestone(s) due soon or late")
     return Message(
         kind="due",
-        title=f"⏰ {len(items) + len(followups)} item(s) need attention",
+        title=f"⏰ {len(items) + len(followups) + len(ms)} item(s) need attention",
         summary=" · ".join(parts),
         sections=_nonempty([
             Section("Due today", [task_line(t) for t in due_today]),
             Section("Overdue", [task_line(t) for t in overdue]),
             Section("🔔 Follow up — still awaiting confirmation", [waiting_line(t) for t in followups]),
+            Section("🏁 Milestones", [milestone_line(m) for m in ms]),
         ], set()),
     )
 

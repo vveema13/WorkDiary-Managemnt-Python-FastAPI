@@ -3,28 +3,34 @@
 {% block title %}{{ v.day.strftime('%a %d %b') }} · Work Diary{% endblock %}
 {% block content %}
 <div class="dayhead">
-  <a class="nav" href="/?d={{ prev }}" title="Previous day" aria-label="Previous day">‹</a>
-  <h1>{{ v.day.strftime('%A, %d %B') }}</h1>
-  <a class="nav" href="/?d={{ next }}" title="Next day" aria-label="Next day">›</a>
-  {% if v.is_today %}<span class="pill-day">Today</span>
-  {% else %}<span class="pill-day muted">{{ 'Past' if v.is_past else 'Upcoming' }}</span><a class="btn small" href="/">Back to today</a>{% endif %}
-  <input class="jump" type="date" value="{{ v.day.isoformat() }}" onchange="location='/?d='+this.value" title="Jump to a day" aria-label="Jump to a day">
+  <h1 class="dateblock">
+    <span class="d-num">{{ v.day.day }}</span>
+    <span class="d-words"><span class="d-wk">{{ v.day.strftime('%A') }}</span><span class="d-my">{{ v.day.strftime('%B %Y') }}</span></span>
+  </h1>
+  <span class="d-when {{ 'is-today' if v.is_today }}">{{ 'Today' if v.is_today else ('Past day' if v.is_past else 'Upcoming day') }}</span>
+  <div class="daynav">
+    <a class="btn small" href="/?d={{ prev }}" title="Previous day" aria-label="Previous day">‹ Prev</a>
+    {% if not v.is_today %}<a class="btn small" href="/">Today</a>{% endif %}
+    <a class="btn small" href="/?d={{ next }}" title="Next day" aria-label="Next day">Next ›</a>
+    <input class="jump" type="date" value="{{ v.day.isoformat() }}" onchange="location='/?d='+this.value" title="Jump to a day" aria-label="Jump to a day">
+  </div>
 </div>
 
 {% if not v.is_past %}
-<form class="capture" method="post" action="/capture">
+<form class="capture" method="post" action="/capture" enctype="multipart/form-data">
   <input type="hidden" name="day" value="{{ '' if v.is_today else v.day.isoformat() }}">
   <input type="hidden" name="next" value="{{ here }}">
   <input id="capture" name="text" required autocomplete="off" {% if v.is_today %}data-autofocus{% endif %}
-         placeholder="Add a task…  (press / to jump here)" aria-label="Add a task">
+         placeholder="Add a task, e.g. Call Ubona about SIP trunk !high due:fri" aria-label="Add a task">
+  <label class="file-pick cap-file" title="Attach documents to the new task">📎 <span class="act-l">Attach</span><input type="file" name="files" multiple></label><span class="file-names cap-names"></span>
   {% set order = ['unplanned', 'planned'] if (default_source == 'unplanned' and v.is_today) else ['planned', 'unplanned'] %}
   {% for src in order %}
     <button class="btn {{ 'primary' if loop.first else '' }}" name="source" value="{{ src }}"
-            title="{{ 'Something that came up today (unplanned)' if src == 'unplanned' else 'Add to the plan' }}">
-      {{ '⚡ Came up' if src == 'unplanned' else '+ Add' }}</button>
+            title="{{ 'Log something that came up today, outside the plan' if src == 'unplanned' else 'Add it to the plan for this day' }}">
+      {{ '⚡ Came up' if src == 'unplanned' else 'Add to plan' }}</button>
   {% endfor %}
   <details class="pop-wrap hint-pop">
-    <summary class="icon" title="Shortcuts" aria-label="Shortcuts">?</summary>
+    <summary class="act" title="Shortcuts you can type into the task text" aria-label="Shortcuts">? <span class="act-l">Tips</span></summary>
     <div class="pop wide hint">
       <div class="pop-title">Type these anywhere in the text</div>
       <table>
@@ -48,9 +54,10 @@
 <nav class="strip" aria-label="Summary">
   {% if v.overdue %}<a href="#overdue" class="chip red"><b>{{ v.overdue | length }}</b> overdue</a>{% endif %}
   {% if v.carried %}<a href="#carried" class="chip amber"><b>{{ v.carried | length }}</b> from earlier</a>{% endif %}
-  <a href="#today" class="chip blue"><b>{{ v.planned | length }}</b> today{% if n_prog %} · {{ n_prog }} in progress{% endif %}</a>
+  <a href="#today" class="chip blue"><b>{{ v.planned | length }}</b> planned today</a>
+  {% if n_prog %}<a href="#today" class="chip blue"><b>{{ n_prog }}</b> in progress</a>{% endif %}
   {% if v.blocked %}<a href="#blocked" class="chip red"><b>{{ v.blocked | length }}</b> blocked</a>{% endif %}
-  {% if v.waiting %}<a href="#waiting" class="chip purple {{ 'alert' if n_fu }}"><b>{{ v.waiting | length }}</b> awaiting confirmation{% if n_fu %} · {{ n_fu }} to chase{% endif %}</a>{% endif %}
+  {% if v.waiting %}<a href="#waiting" class="chip purple {{ 'alert' if n_fu }}"><b>{{ v.waiting | length }}</b> awaiting confirmation</a>{% if n_fu %}<a href="#waiting" class="chip red alert"><b>{{ n_fu }}</b> to chase</a>{% endif %}{% endif %}
   <a href="#done" class="chip green"><b>{{ v.done | length }}</b> done</a>
 </nav>
 {% endif %}
@@ -67,7 +74,7 @@
         </form>
       {% endcall %}
     {% endif %}
-    {{ section("Today's plan", v.planned, 'today', here, empty='Nothing planned yet — type a task above and press Enter.', cls='today', sid='today') }}
+    {{ section("Today's plan", v.planned, 'today', here, empty='Nothing planned yet. Type a task above and press Enter.', cls='today', sid='today') }}
     {{ section('Blocked until confirmed', v.blocked, 'blocked', here, cls='blocked', sid='blocked') }}
     {{ section('Done today', v.done, 'done', here, empty='Nothing finished yet today.', cls='done', sid='done', fold='closed') }}
     {{ section('Coming up · next 7 days', v.upcoming, 'upcoming', here, cls='muted', fold='closed') }}
@@ -86,12 +93,12 @@
   <section class="panel waiting-panel" id="waiting">
     <div class="panel-head">
       <h2>⏳ Awaiting confirmation <span class="count">{{ v.waiting | length }}</span></h2>
-      {% if v.waiting %}<a class="small" href="/waiting">by person →</a>{% endif %}
+      {% if v.waiting %}<a class="small" href="/waiting">Group by person</a>{% endif %}
     </div>
     {% if v.waiting %}
       <ul class="wlist">{% for x in v.waiting %}{{ waiting_card(x, here) }}{% endfor %}</ul>
     {% else %}
-      <p class="empty">Nothing pending from others. On any task: <b>⋯ → Waiting for a confirmation</b>.</p>
+      <p class="empty">Nothing pending from others. To track something, open <b>More</b> on a task and choose <b>Waiting for a confirmation</b>.</p>
     {% endif %}
   </section>
   {% endif %}
@@ -106,7 +113,7 @@
     </form>
   </details>
   {% if v.is_today %}
-  <p class="muted small side-foot">Digest preview: <a href="/preview/morning" target="_blank">morning</a> · <a href="/preview/eod" target="_blank">end of day</a></p>
+  <p class="muted small side-foot">Preview the <a href="/preview/morning" target="_blank">morning digest</a> or the <a href="/preview/eod" target="_blank">end-of-day digest</a></p>
   {% endif %}
 </aside>
 </div>

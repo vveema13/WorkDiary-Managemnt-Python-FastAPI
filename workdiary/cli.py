@@ -67,6 +67,11 @@ def _task_line(t: dict, note: str = "") -> None:
         typer.secho(f"             ⏳ {'BLOCKED on' if cf['blocking'] else 'awaiting'}: {cf['what'] or 'confirmation'}"
                     + (f" — {cf['waiting_on']}" if cf["waiting_on"] else "")
                     + (f" ({cf['trigger_condition']})" if cf["trigger_condition"] else ""), fg="magenta")
+    if t.get("ms_total"):
+        cur = t.get("ms_current")
+        typer.secho(f"             🏁 {t['ms_done']}/{t['ms_total']}" + (f" · next: {cur['title']}"
+                    + (f" (target {cur['target_date']})" if cur["target_date"] else "") if cur else " · all done"),
+                    fg="red" if t.get("ms_late") else "green")
     if t.get("next_step") and t["status"] in tasks.OPEN_STATUSES:
         typer.secho(f"             ➜ next: {t['next_step']}", fg="magenta")
     for u in t.get("pinned_updates", []):
@@ -400,6 +405,52 @@ def unwait(task_id: int, cid: CidOpt = None,
     except (LookupError, ValueError) as e:
         _fail(str(e))
     _ok(f"#{task_id}: " + ("removed" if mistake else "no longer waiting for") + f" {cf['what'] or 'that confirmation'}")
+
+
+@app.command("ms")
+def ms_cmd(task_id: int, text: Annotated[list[str] | None, typer.Argument(help="Milestones: 'A -> B -> C'")] = None,
+           target: Annotated[str | None, typer.Option("--target", "-t", help="Target date (when adding one)")] = None):
+    """List a task's milestones, or add some:  wd ms 12 'Bot development -> SIP trunking -> Go live'"""
+    from . import milestones
+    try:
+        with get_db() as c:
+            if text:
+                milestones.add(c, task_id, " ".join(text), target)
+            tasks.get_task(c, task_id) or _fail(f"Task #{task_id} not found")
+            info = milestones.summarize(milestones.for_task(c, task_id))
+    except (LookupError, ValueError) as e:
+        _fail(str(e))
+    if not info["ms_total"]:
+        typer.echo(f"#{task_id} has no milestones. Add some: wd ms {task_id} \"Testing -> UAT sign-off -> Go live\"")
+        return
+    typer.secho(f"🏁 #{task_id}: {info['ms_done']} of {info['ms_total']} done", bold=True)
+    for m in info["milestones"]:
+        box = typer.style("[x]", fg="green") if m["done_at"] else ("[>]" if m["is_current"] else "[ ]")
+        when = (f"done {m['done_at'][:10]}" if m["done_at"]
+                else (f"target {m['target_date']}" + (" — LATE" if m["late"] else "")) if m["target_date"] else "")
+        typer.echo(f"  {box} {m['n']}. {m['title']}  " + typer.style(when, fg="red" if m["late"] else None, dim=not m["late"]))
+
+
+@app.command("ms-done")
+def ms_done(task_id: int, n: Annotated[int | None, typer.Argument(help="Milestone number (default: the next one)")] = None,
+            on: Annotated[str | None, typer.Option("--on", help="Done date YYYY-MM-DD (default today)")] = None,
+            undo: Annotated[bool, typer.Option("--undo", help="Mark it not done")] = False):
+    """Tick a milestone done (or --undo):  wd ms-done 12   ·   wd ms-done 12 3 --on 2026-12-20"""
+    from . import milestones
+    try:
+        with get_db() as c:
+            info = milestones.summarize(milestones.for_task(c, task_id))
+            if not info["ms_total"]:
+                _fail(f"#{task_id} has no milestones")
+            m = info["milestones"][n - 1] if n else info["ms_current"]
+            if m is None:
+                _fail("All milestones are already done")
+            milestones.set_done(c, m["id"], not undo, on)
+    except IndexError:
+        _fail(f"#{task_id} has only {info['ms_total']} milestones")
+    except (LookupError, ValueError) as e:
+        _fail(str(e))
+    _ok(f"🏁 #{task_id}: {'reopened' if undo else 'done'} — {m['title']}")
 
 
 @app.command("pin-update")

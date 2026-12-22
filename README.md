@@ -223,11 +223,22 @@ wd export -f md -o ~/Desktop/diary.md   ·   wd backup   ·   wd open
 6. **~18:00, the EOD summary** lists what got done, what's still open (it carries forward automatically) and what came up.
 7. **Fridays:** look at **Review** for the week. At month end, switch to **Month**. **Export → Markdown** gives you a shareable diary.
 
+### Milestones
+Break a task into stages and tick them off: **More → Add milestones**, then type them in order, e.g.
+`Bot development -> SIP trunking -> Testing -> Operation team testing -> UAT Signoff -> Go Live` (or one per line).
+- The task row shows a progress bar, "2 of 6", the **next** milestone and its target date, plus a **Mark done** button for it. Click the bar to see the full checklist and tick/untick any stage.
+- The task page's **Milestones** section edits everything: name, **target date**, **done date** (correct it if you tick something late), order (↑ ↓), delete, and **Copy milestones** from another task to reuse a flow.
+- **Alerts:** each milestone with a target date warns you **2 days before** (change "Warn N days before" per milestone), then every day until it's done, including when it's late. Alerts arrive with the daily due alert and in the morning digest.
+- **Reminders:** 🔔 *Remind me* on a milestone sends a one-off reminder at the date/time you pick, with an optional note.
+- Ticks are written to the task's timeline (task page). CLI: `wd ms 12 "A -> B -> C"`, `wd ms 12` (list), `wd ms-done 12` (next one), `wd ms-done 12 3 --on 2026-12-20`, `--undo`.
+
 ### Pinned updates
 Hover any update under a task and click **📌** to pin it: pinned updates always show at the top of the task (highlighted), however many newer updates come after them. Click 📌 again to unpin. The task page has **📌 Pin / Unpin** on every update. CLI: `wd show 12` lists update ids as `[uN]`, then `wd pin-update N` (or `--off`).
 
 ### Documents (attachments)
 Attach files (PDF, images, Office files, mails… up to 25 MB each) to a **task** (⋯ → Attach a document, or the task page's **Documents** section), to an **update** (📎 next to the update box — text is optional), or to an **awaiting confirmation** (when adding it, or as proof when you click ✓ Confirmed / Partly). Rows show 📎 N; the task page lists every file with what it belongs to. CLI: `wd attach 12 ~/Downloads/signoff.pdf`, and `wd show 12` lists them.
+You can also attach files while **creating** a task (📎 next to the quick-add box).
+**See all of a task's documents in one place:** click **📎 N** on the task row for a list of every file (from the task, its updates and its confirmations, each labelled with where it came from), or open the task page's **Documents** section. The **Documents** page in the top menu lists every file across all tasks, grouped by task, with a search box and PDF / Images / Office / Mails / Text filters.
 Files are stored in `data/attachments/` and copied to `data/backups/attachments/` by the nightly backup.
 
 ### Data & backups

@@ -634,3 +634,74 @@ def test_pinned_update_always_shown(conn):
     assert tasks.attach_updates(conn, [tasks.get_task(conn, tid)])[0]["pinned_updates"] == []
     with pytest.raises(LookupError):
         tasks.pin_update(conn, 999)
+
+
+# --------------------------------------------------------------------------- milestones
+
+UBONA_FLOW = "Bot development -> SIP trunking -> Testing -> Operation team testing -> UAT Signoff -> Go Live"
+
+
+def test_milestones_flow_and_dates(conn):
+    from workdiary import milestones as ms
+    tid = tasks.add_task(conn, "Ubona BOT")
+    assert ms.parse_titles("1. A\n- B\n• C") == ["A", "B", "C"]
+    ids = ms.add(conn, tid, UBONA_FLOW)
+    assert len(ids) == 6
+    info = ms.summarize(ms.for_task(conn, tid))
+    assert info["ms_done"] == 0 and info["ms_current"]["title"] == "Bot development"
+    ms.set_done(conn, ids[0], True, YESTERDAY)                            # ticked late: done date tracked
+    ms.set_done(conn, ids[1])
+    info = ms.summarize(ms.for_task(conn, tid))
+    assert info["ms_done"] == 2 and info["ms_current"]["title"] == "Testing"
+    assert ms.for_task(conn, tid)[0]["done_at"].startswith(YESTERDAY)
+    notes = [u["text"] for u in tasks.get_updates(conn, tid)]
+    assert any("Milestone 2 of 6 done: SIP trunking" in n for n in notes)
+    ms.set_done(conn, ids[1], False)                                        # untick
+    assert ms.summarize(ms.for_task(conn, tid))["ms_current"]["title"] == "SIP trunking"
+    assert any("reopened: SIP trunking" in n for n in [u["text"] for u in tasks.get_updates(conn, tid)])
+    with pytest.raises(ValueError):
+        ms.set_done(conn, ids[2], True, (TODAY + timedelta(days=1)).isoformat())   # no future done dates
+    ms.edit(conn, ids[2], target_date=YESTERDAY)
+    info = ms.summarize(ms.for_task(conn, tid))
+    assert info["milestones"][2]["late"] and len(info["ms_late"]) == 1
+    ms.move(conn, ids[5], -1)                                               # Go Live above UAT
+    assert [m["title"] for m in ms.for_task(conn, tid)][-2:] == ["Go Live", "UAT Signoff"]
+    ms.delete(conn, ids[5])
+    assert [m["position"] for m in ms.for_task(conn, tid)] == [1, 2, 3, 4, 5]
+    oz = tasks.add_task(conn, "OZ BOT")
+    ms.copy_from(conn, oz, tid)                                             # reuse the flow
+    assert [m["title"] for m in ms.for_task(conn, oz)][0] == "Bot development"
+    assert all(m["done_at"] is None for m in ms.for_task(conn, oz))
+    assert tid in [t["id"] for t in tasks.search(conn, "Operation team")[0]]
+    t = next(x for x in tasks.day_view(conn, TODAY).open_all if x["id"] == tid)
+    assert t["ms_total"] == 5
+
+
+def test_milestone_advance_warning_and_reminder(conn, monkeypatch):
+    from workdiary import milestones as ms
+    sent = []
+    monkeypatch.setattr(notify, "send", lambda msg, settings=None, channels=None: sent.append(msg) or {"macos": None})
+    tid = tasks.add_task(conn, "Ubona BOT")
+    a, b, c3 = ms.add(conn, tid, "Testing -> UAT Signoff -> Go Live")
+    ms.edit(conn, a, target_date=(TODAY + timedelta(days=2)).isoformat())   # 2 days left, default warn 2 → alert
+    ms.edit(conn, b, target_date=(TODAY + timedelta(days=5)).isoformat())   # outside window → no alert
+    ms.edit(conn, c3, target_date=(TODAY + timedelta(days=5)).isoformat(), warn_days=7)   # wider window → alert
+    conn.commit()
+    scheduler.run_due_alerts()
+    scheduler.run_due_alerts()                                              # once per milestone per day
+    assert len(sent) == 1 and "2 milestone(s)" in sent[0].summary
+    text = notify.to_text(sent[0])
+    assert "Testing — 2 days left" in text and "Go Live — 5 days left" in text and "UAT Signoff" not in text
+    assert "🏁 Milestones due soon or late" in [s.title for s in digest.morning(conn, TODAY).sections]
+    ms.set_done(conn, a); conn.commit()
+    assert [m["id"] for m in ms.alerts(conn)] == [c3]                       # done → no more alerts
+    # one-off reminder with a note
+    ms.set_reminder(conn, b, f"{TODAY.isoformat()}T09:00", "Ask Ops for the test report")
+    conn.commit()
+    now = datetime.combine(TODAY, datetime.min.time()).replace(hour=10)
+    sent.clear()
+    assert scheduler.run_task_reminders(now) == 1
+    assert scheduler.run_task_reminders(now) == 0
+    assert sent[0].title == "🏁 UAT Signoff" and sent[0].summary == "Ask Ops for the test report"
+    with pytest.raises(ValueError):
+        ms.edit(conn, b, warn_days=99)

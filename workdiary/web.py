@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import attachments, db, digest, export, notify, scheduler as jobs, tasks
+from . import milestones, attachments, db, digest, export, notify, scheduler as jobs, tasks
 from .db import get_db, get_settings, set_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -41,6 +41,21 @@ def _when(ts) -> str:
     return f"today {ts[11:16]}" if d == date.today() else f"{d:%a %d %b} {ts[11:16]}"
 
 
+def _stamp(ts) -> str:
+    """Short date for the update time column: today shows the time; older entries show the day."""
+    if not ts:
+        return ""
+    d = date.fromisoformat(str(ts)[:10])
+    delta = (date.today() - d).days
+    if delta == 0:
+        return ts[11:16]
+    if delta == 1:
+        return "Yesterday"
+    if 1 < delta < 7:
+        return f"{d:%a}"
+    return f"{d:%d %b}".lstrip("0")
+
+
 def _when_short(ts) -> str:
     """Compact label for the ⏰ button: '16:30', 'tmrw 10:00', 'Mon 09:00', '24 Dec'."""
     if not ts:
@@ -57,8 +72,10 @@ def _when_short(ts) -> str:
 
 
 templates.env.filters["short"] = _short
+templates.env.filters["filekind"] = lambda n: attachments.kind_of(n or "")
 templates.env.filters["when"] = _when
 templates.env.filters["when_short"] = _when_short
+templates.env.filters["stamp"] = _stamp
 templates.env.filters["filesize"] = attachments.human_size
 templates.env.globals.update(age=_age, today_iso=lambda: date.today().isoformat())
 
@@ -135,17 +152,23 @@ def day_page(request: Request, d: str | None = None):
                    prev=(day - timedelta(days=1)).isoformat(), next=(day + timedelta(days=1)).isoformat())
 
 
+Files = Annotated[list[UploadFile] | None, File()]
+
+
 @app.post("/capture")
 def capture(text: Annotated[str, Form()], source: Annotated[str, Form()] = "auto",
-            day: Annotated[str, Form()] = "", next: Annotated[str, Form()] = "/"):
-    with get_db() as c:
-        try:
+            day: Annotated[str, Form()] = "", files: Files = None, next: Annotated[str, Form()] = "/"):
+    ups = _uploads(files)
+    try:
+        with get_db() as c:
             tid = tasks.capture(c, text, source=None if source == "auto" else source, base=_iso(day))
-        except ValueError as e:
-            return _redirect(next, f"⚠️ {e}")
-        t = tasks.get_task(c, tid)
+            if ups:
+                attachments.save_many(c, tid, ups)     # same transaction: a bad file means no half-made task
+            t = tasks.get_task(c, tid)
+    except ValueError as e:
+        return _redirect(next, f"⚠️ {e}")
     where = "" if t["plan_date"] == (day or tasks.today().isoformat()) else f" (on {_short(t['plan_date'])})"
-    return _redirect(next, f"Added #{tid}{where}")
+    return _redirect(next, f"Added #{tid}{where}" + (f" · 📎 {len(ups)} file(s)" if ups else ""))
 
 
 @app.post("/notes")
@@ -202,7 +225,6 @@ def task_remind(task_id: int, when: Annotated[str, Form()], next: Annotated[str,
     return _redirect(next, f"⏰ #{task_id} reminder set for {_when(at)}" if at else f"#{task_id} reminder cleared")
 
 
-Files = Annotated[list[UploadFile] | None, File()]
 
 
 def _uploads(files: list[UploadFile] | None) -> list[tuple[str, object]]:
@@ -345,6 +367,85 @@ def confirmation_cancel(cid: int, next: Annotated[str, Form()] = "/"):
     return _act(lambda c: tasks.cancel_confirmation(c, cid), next, "No longer waiting for that")
 
 
+# --------------------------------------------------------------------------- milestones
+
+@app.post("/task/{task_id}/milestones")
+def milestones_add(task_id: int, text: Annotated[str, Form()] = "", target_date: Annotated[str, Form()] = "",
+                   next: Annotated[str, Form()] = "/"):
+    out = {}
+    def go(c):
+        out["n"] = len(milestones.add(c, task_id, text, target_date or None))
+    r = _act(go, next, "")
+    return r if "n" not in out else _redirect(next, f"🏁 {out['n']} milestone(s) added")
+
+
+@app.post("/task/{task_id}/milestones/copy")
+def milestones_copy(task_id: int, from_task: Annotated[int, Form()], next: Annotated[str, Form()] = "/"):
+    out = {}
+    def go(c):
+        out["n"] = len(milestones.copy_from(c, task_id, from_task))
+    r = _act(go, next, "")
+    return r if "n" not in out else _redirect(next, f"🏁 {out['n']} milestone(s) copied from #{from_task}")
+
+
+@app.post("/milestone/{mid}/done")
+def milestone_done(mid: int, done: Annotated[str, Form()] = "1", on: Annotated[str, Form()] = "",
+                   next: Annotated[str, Form()] = "/"):
+    out = {}
+    def go(c):
+        out["m"] = milestones.set_done(c, mid, done == "1", on or None)
+    r = _act(go, next, "")
+    if "m" not in out:
+        return r
+    m = out["m"]
+    return _redirect(next, f"🏁 Done: {m['title']}" if m["done_at"] else f"Reopened: {m['title']}")
+
+
+@app.post("/milestone/{mid}/edit")
+def milestone_edit(mid: int, title: Annotated[str, Form()] = "", target_date: Annotated[str, Form()] = "",
+                   done_date: Annotated[str, Form()] = "", warn_days: Annotated[str, Form()] = "",
+                   next: Annotated[str, Form()] = "/"):
+    try:
+        wd = int(warn_days) if warn_days.strip() else None
+    except ValueError:
+        return _redirect(next, "⚠️ Warning days must be a number")
+    return _act(lambda c: milestones.edit(c, mid, title=title, target_date=target_date, done_date=done_date,
+                                          warn_days=wd), next, "Milestone saved")
+
+
+@app.post("/milestone/{mid}/remind")
+def milestone_remind(mid: int, at: Annotated[str, Form()] = "", note: Annotated[str, Form()] = "",
+                     clear: Annotated[str, Form()] = "", next: Annotated[str, Form()] = "/"):
+    if clear or not at:
+        return _act(lambda c: milestones.set_reminder(c, mid, None), next, "Milestone reminder cleared")
+    return _act(lambda c: milestones.set_reminder(c, mid, at, note), next, f"🔔 Milestone reminder set for {_when(at.replace('T', ' '))}")
+
+
+@app.post("/milestone/{mid}/move")
+def milestone_move(mid: int, step: Annotated[int, Form()], next: Annotated[str, Form()] = "/"):
+    return _act(lambda c: milestones.move(c, mid, step), next, "Milestone moved")
+
+
+@app.post("/milestone/{mid}/delete")
+def milestone_delete(mid: int, next: Annotated[str, Form()] = "/"):
+    return _act(lambda c: milestones.delete(c, mid), next, "Milestone deleted")
+
+
+@app.get("/documents")
+def documents_page(request: Request, q: str = "", kind: str = ""):
+    """Every attached document, grouped by task."""
+    with get_db() as c:
+        files = attachments.library(c, q, kind)
+        total = c.execute("SELECT COUNT(*) FROM attachments").fetchone()[0]
+    groups: dict[int, dict] = {}
+    for a in files:
+        g = groups.setdefault(a["task_id"], {"id": a["task_id"], "title": a["task_title"],
+                                             "status": a["task_status"], "files": []})
+        g["files"].append(a)
+    return _render(request, "documents.html", groups=list(groups.values()), count=len(files), total=total,
+                   q=q, kind=kind, kinds=list(attachments.KINDS))
+
+
 @app.get("/waiting")
 def waiting_page(request: Request):
     """Every open confirmation grouped by who/what it's waiting on, plus recently confirmed ones."""
@@ -376,7 +477,10 @@ def task_edit(request: Request, task_id: int, next: str = "/"):
         confs = tasks.task_confirmations(c, task_id)
         t["updates"], t["confirms"] = updates, confs
         attachments.attach_files(c, [t])
-    return _render(request, "edit.html", t=t, events=events, updates=updates, confs=confs, next=next)
+        milestones.attach(c, [t])
+        ms_sources = milestones.sources(c, task_id)
+    return _render(request, "edit.html", t=t, events=events, updates=updates, confs=confs, next=next,
+                   ms_sources=ms_sources)
 
 
 @app.post("/task/{task_id}")
@@ -423,6 +527,7 @@ def history_page(request: Request):
 def search_page(request: Request, q: str = ""):
     with get_db() as c:
         found, notes = tasks.search(c, q)
+        milestones.attach(c, found)
     return _render(request, "search.html", q=q, found=found, notes=notes)
 
 

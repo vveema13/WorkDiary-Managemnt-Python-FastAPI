@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_pill, file_icon, file_source with context %}
+{% block title %}Documents · Work Diary{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>📎 Documents</h1>
+  <p class="muted small">Every file attached to a task, an update or a confirmation — grouped by task.</p>
+</div>
+
+<form class="doc-filter" method="get" action="/documents">
+  <input type="search" name="q" value="{{ q }}" placeholder="Filter by file name, task or update…" aria-label="Filter documents">
+  <div class="seg">
+    <a href="?q={{ q | urlencode }}" class="{{ 'on' if not kind }}">All</a>
+    {% for k in kinds %}<a href="?q={{ q | urlencode }}&kind={{ k }}" class="{{ 'on' if kind == k }}">{{ {'pdf': 'PDF', 'image': 'Images', 'office': 'Office', 'mail': 'Mails', 'text': 'Text'}[k] }}</a>{% endfor %}
+  </div>
+  {% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
+</form>
+<p class="muted small doc-count">{% if q or kind %}{{ count }} of {{ total }} document{{ 's' if total != 1 }} · <a href="/documents">clear filter</a>
+  {% else %}{{ total }} document{{ 's' if total != 1 }} in {{ groups | length }} task{{ 's' if groups | length != 1 }}{% endif %}</p>
+
+{% for g in groups %}
+<section class="sec doc-group">
+  <div class="sec-head">
+    <h2><a href="/task/{{ g.id }}?next=/documents#files">{{ g.title }}</a>
+      {{ status_pill({'status': g.status}) }}<span class="count">{{ g.files | length }}</span></h2>
+  </div>
+  <table class="table full files-table">
+    <thead><tr><th>File</th><th>Attached to</th><th class="num">Size</th><th>Added</th></tr></thead>
+    {% for a in g.files %}
+    <tr>
+      <td><a href="/attachment/{{ a.id }}" target="_blank" rel="noopener">{{ file_icon(a) }} {{ a.filename }}</a>
+        <a class="muted small" href="/attachment/{{ a.id }}?download=1" title="Download">⬇</a></td>
+      <td class="muted">{{ file_source(a) }}</td>
+      <td class="num muted nowrap">{{ a.size | filesize }}</td>
+      <td class="muted nowrap">{{ a.created_at | when }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% else %}
+<section class="sec"><div class="sec-body"><p class="empty">{% if q or kind %}No documents match.{% else %}No documents yet. Attach files with 📎 when adding a task, an update or a confirmation.{% endif %}</p></div></section>
+{% endfor %}
+{% endblock %}

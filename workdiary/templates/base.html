@@ -15,6 +15,7 @@
     <a href="/" class="{{ 'on' if path == '/' }}">Today</a>
     <a href="/waiting" class="{{ 'on' if path == '/waiting' }}">Waiting{% if nav_waiting %} <span class="navcount {{ 'alert' if nav_followups }}"
        title="{{ nav_waiting }} open · {{ nav_followups }} follow-up(s) due">{{ nav_waiting }}</span>{% endif %}</a>
+    <a href="/documents" class="{{ 'on' if path == '/documents' }}">Documents</a>
     <a href="/history" class="{{ 'on' if path == '/history' }}">History</a>
     <a href="/review" class="{{ 'on' if path == '/review' }}">Review</a>
     <a href="/export" class="{{ 'on' if path == '/export' }}">Export</a>
@@ -54,9 +55,28 @@
     if (out?.classList.contains('file-names'))
       out.textContent = [...inp.files].map(f => f.name).join(', ');
   });
+  // "Update" button on a task opens its update box; Cancel closes it.
+  document.addEventListener('click', e => {
+    const open = e.target.closest('[data-update]');
+    if (open) {
+      const d = document.getElementById(open.dataset.update);
+      if (d) { d.open = !d.open; if (d.open) d.querySelector('input[name=text]')?.focus(); }
+      return;
+    }
+    const cancel = e.target.closest('.upd-cancel');
+    if (cancel) { const d = cancel.closest('details'); if (d) d.open = false; return; }
+    // A shortened update opens in full when clicked (links and buttons inside still work normally).
+    const li = e.target.closest('.upd-list li[class*="clamp-"]');
+    if (li && !e.target.closest('a, button, form')) li.classList.toggle('expanded');
+  });
+  // A milestone's reminder form: keep it fully visible when it opens near the bottom of the screen.
+  document.addEventListener('toggle', e => {
+    if (e.target.classList?.contains('ms-rem') && e.target.open)
+      e.target.querySelector('.ms-remf')?.scrollIntoView({block: 'nearest'});
+  }, true);
   // Opening "+ update" puts the cursor straight in the box.
   document.addEventListener('toggle', e => {
-    if (e.target.classList?.contains('add-update') && e.target.open) e.target.querySelector('input')?.focus();
+    if (e.target.classList?.contains('add-update') && e.target.open) e.target.querySelector('input[name=text]')?.focus();
   }, true);
   // Popovers (⏰ reminder, ⏳ wait, ✓ confirm, ◐ partial…): one open at a time; click outside or Esc closes;
   // the first text field gets focus.

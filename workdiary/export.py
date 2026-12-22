@@ -30,6 +30,7 @@ def export_json(c: sqlite3.Connection) -> str:
         "task_updates": tasks.rows(c, "SELECT * FROM task_updates ORDER BY id"),
         "confirmations": tasks.rows(c, "SELECT * FROM confirmations ORDER BY id"),
         "attachments": tasks.rows(c, "SELECT * FROM attachments ORDER BY id"),
+        "milestones": tasks.rows(c, "SELECT * FROM milestones ORDER BY task_id, position"),
         "days": tasks.rows(c, "SELECT * FROM day_entries ORDER BY date"),
     }, indent=2, ensure_ascii=False)
 
@@ -55,6 +56,9 @@ def export_markdown(c: sqlite3.Connection, start: date | None = None, end: date 
     confs: dict[int, list[dict]] = {}
     for cf in tasks.rows(c, "SELECT * FROM confirmations ORDER BY id"):
         confs.setdefault(cf["task_id"], []).append(cf)
+    mss: dict[int, list[dict]] = {}
+    for m in tasks.rows(c, "SELECT * FROM milestones ORDER BY task_id, position"):
+        mss.setdefault(m["task_id"], []).append(m)
     days = sorted({t["plan_date"] for t in all_tasks} | set(notes))
     out = ["# Work Diary", f"_Exported {datetime.now():%Y-%m-%d %H:%M}_", ""]
     for d in days:
@@ -78,6 +82,10 @@ def export_markdown(c: sqlite3.Connection, start: date | None = None, end: date 
             out.append(f"- {_MARK[t['status']]} {t['title']} _({', '.join(meta)})_ {tags}".rstrip())
             if t["description"]:
                 out += [f"    > {ln}" for ln in t["description"].splitlines()]
+            for i, m in enumerate(mss.get(t["id"], []), 1):
+                out.append(f"    - 🏁 [{'x' if m['done_at'] else ' '}] {i}. {m['title']}"
+                           + (f" (target {m['target_date']})" if m["target_date"] else "")
+                           + (f" — done {m['done_at'][:10]}" if m["done_at"] else ""))
             for cf in confs.get(t["id"], []):
                 facts = [f"{k}: {cf[f]}" for k, f in (("on", "waiting_on"), ("when", "trigger_condition"),
                                                      ("follow up", "follow_up_date")) if cf[f]]

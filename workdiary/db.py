@@ -78,6 +78,22 @@ CREATE TABLE IF NOT EXISTS confirmations (
 );
 CREATE INDEX IF NOT EXISTS idx_conf_task ON confirmations(task_id, status);
 
+-- Milestones: ordered stages inside a task (Bot development -> SIP trunking -> ... -> Go live).
+CREATE TABLE IF NOT EXISTS milestones (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  position    INTEGER NOT NULL,
+  title       TEXT NOT NULL,
+  target_date TEXT,              -- planned date (optional)
+  done_at     TEXT,              -- when it was ticked done; NULL = not done yet
+  created_at  TEXT NOT NULL,
+  warn_days   INTEGER NOT NULL DEFAULT 2,  -- alert this many days before the target (and daily until done)
+  remind_at   TEXT,              -- optional one-off reminder 'YYYY-MM-DD HH:MM'
+  remind_note TEXT,
+  reminded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ms_task ON milestones(task_id, position);
+
 -- Files attached to a task — optionally to one of its updates or confirmations. Stored under
 -- DATA_DIR/attachments/<task_id>/<stored_name>. Deleting the update/confirmation keeps the file on the task.
 CREATE TABLE IF NOT EXISTS attachments (
@@ -138,6 +154,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
 MIGRATIONS = [
     ("tasks", "pinned", "ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
     ("task_updates", "pinned", "ALTER TABLE task_updates ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
+    ("milestones", "warn_days", "ALTER TABLE milestones ADD COLUMN warn_days INTEGER NOT NULL DEFAULT 2"),
+    ("milestones", "remind_at", "ALTER TABLE milestones ADD COLUMN remind_at TEXT"),
+    ("milestones", "remind_note", "ALTER TABLE milestones ADD COLUMN remind_note TEXT"),
+    ("milestones", "reminded_at", "ALTER TABLE milestones ADD COLUMN reminded_at TEXT"),
 ]
 
 

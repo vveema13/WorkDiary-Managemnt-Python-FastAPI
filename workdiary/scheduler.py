@@ -12,7 +12,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from . import digest, export, notify, tasks
+from . import digest, export, milestones, notify, tasks
 from .db import get_db, get_settings
 
 log = logging.getLogger("workdiary.scheduler")
@@ -76,11 +76,15 @@ def run_due_alerts(force: bool = False, day: date | None = None) -> dict | None:
         fresh = [t for t in items if force or not already_sent(c, "due", f"{t['id']}:{d}")]
         follow = [t for t in tasks.open_confirmations(c, day) if t["followup_due"]]
         fresh_follow = [t for t in follow if force or not already_sent(c, "followup", f"c{t['id']}:{d}")]
+        # milestones: daily from `warn_days` before the target until ticked done
+        fresh_ms = [m for m in milestones.alerts(c, day) if force or not already_sent(c, "milestone", f"m{m['id']}:{d}")]
         settings = get_settings(c)
-    if not fresh and not fresh_follow:
+    if not fresh and not fresh_follow and not fresh_ms:
         return None
-    results = notify.send(digest.due_alert(fresh, day, fresh_follow), settings)
+    results = notify.send(digest.due_alert(fresh, day, fresh_follow, fresh_ms), settings)
     with get_db() as c:
+        for m in fresh_ms:
+            log_send(c, "milestone", f"m{m['id']}:{d}", results)
         for t in fresh:
             log_send(c, "due", f"{t['id']}:{d}", results)
         for t in fresh_follow:
@@ -102,7 +106,16 @@ def run_task_reminders(now: datetime | None = None) -> int:
         results = notify.send(digest.task_reminder(t), settings)
         with get_db() as c:
             log_send(c, "task", f"{t['id']}:{t['remind_at']}", results)
-    return len(due)
+    # one-off milestone reminders
+    with get_db() as c:
+        ms = milestones.due_reminders(c, now.strftime("%Y-%m-%d %H:%M"))
+        for m in ms:
+            c.execute("UPDATE milestones SET reminded_at = ? WHERE id = ?", (tasks.now_str(), m["id"]))
+    for m in ms:
+        results = notify.send(digest.milestone_reminder(m), settings)
+        with get_db() as c:
+            log_send(c, "milestone_reminder", f"m{m['id']}:{m['remind_at']}", results)
+    return len(due) + len(ms)
 
 
 def run_backup() -> None:
