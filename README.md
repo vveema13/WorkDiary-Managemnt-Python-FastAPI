@@ -223,6 +223,9 @@ wd export -f md -o ~/Desktop/diary.md   ·   wd backup   ·   wd open
 6. **~18:00, the EOD summary** lists what got done, what's still open (it carries forward automatically) and what came up.
 7. **Fridays:** look at **Review** for the week. At month end, switch to **Month**. **Export → Markdown** gives you a shareable diary.
 
+### Pinned updates
+Hover any update under a task and click **📌** to pin it: pinned updates always show at the top of the task (highlighted), however many newer updates come after them. Click 📌 again to unpin. The task page has **📌 Pin / Unpin** on every update. CLI: `wd show 12` lists update ids as `[uN]`, then `wd pin-update N` (or `--off`).
+
 ### Documents (attachments)
 Attach files (PDF, images, Office files, mails… up to 25 MB each) to a **task** (⋯ → Attach a document, or the task page's **Documents** section), to an **update** (📎 next to the update box — text is optional), or to an **awaiting confirmation** (when adding it, or as proof when you click ✓ Confirmed / Partly). Rows show 📎 N; the task page lists every file with what it belongs to. CLI: `wd attach 12 ~/Downloads/signoff.pdf`, and `wd show 12` lists them.
 Files are stored in `data/attachments/` and copied to `data/backups/attachments/` by the nightly backup.

@@ -29,17 +29,30 @@
 {% if files %}<div class="files">{% for a in files %}<a class="file" href="/attachment/{{ a.id }}" target="_blank" rel="noopener" title="{{ a.filename }} · {{ a.size | filesize }}">📎 {{ a.filename }}</a>{% endfor %}</div>{% endif %}
 {%- endmacro %}
 
-{% macro updates_block(t) -%}
+{% macro upd_pin(u, here) -%}
+  <form method="post" action="/update/{{ u.id }}/pin" class="upd-pin">{{ hidden_next(here) }}
+    <button class="icon{{ ' on' if u.pinned }}" title="{{ 'Unpin this update' if u.pinned else 'Pin — always show under the task' }}"
+            aria-label="{{ 'Unpin update' if u.pinned else 'Pin update' }}">📌</button></form>
+{%- endmacro %}
+
+{% macro upd_item(u, here, cls='') -%}
+  <li class="{{ cls }}{{ ' pinned' if u.pinned }}"><time>{{ u.at | when }}</time><span class="upd-body">{{ u.text }}{{ file_chips(u.files) }}</span>{{ upd_pin(u, here) }}</li>
+{%- endmacro %}
+
+{% macro updates_block(t, here) -%}
+  {% if t.pinned_updates %}
+    <ul class="upd-list pinned-list">{% for u in t.pinned_updates %}{{ upd_item(u, here) }}{% endfor %}</ul>
+  {% endif %}
   {% if t.recent_updates %}
     <ul class="upd-list">
-      {% for u in t.recent_updates %}<li class="{{ 'latest' if loop.first }}"><time>{{ u.at | when }}</time><span>{{ u.text }}{{ file_chips(u.files) }}</span></li>{% endfor %}
+      {% for u in t.recent_updates %}{{ upd_item(u, here, 'latest' if loop.first else '') }}{% endfor %}
     </ul>
-    {% if t.older_updates %}
+  {% endif %}
+  {% if t.older_updates %}
     <details class="older">
       <summary>{{ t.older_updates | length }} older update{{ 's' if t.older_updates | length > 1 }}</summary>
-      <ul class="upd-list">{% for u in t.older_updates %}<li><time>{{ u.at | when }}</time><span>{{ u.text }}{{ file_chips(u.files) }}</span></li>{% endfor %}</ul>
+      <ul class="upd-list">{% for u in t.older_updates %}{{ upd_item(u, here) }}{% endfor %}</ul>
     </details>
-    {% endif %}
   {% endif %}
 {%- endmacro %}
 
@@ -225,7 +238,7 @@
     {% if live %}{{ confirm_lines(t, here) }}{% endif %}
     {% if t.next_step and live %}<div class="next-line">➜ {{ t.next_step }}</div>{% endif %}
     {% if t.description %}<div class="desc">{{ t.description }}</div>{% endif %}
-    {{ updates_block(t) }}
+    {{ updates_block(t, here) }}
     {% if live %}
       <details class="add-update">
         <summary>+ Add update</summary>

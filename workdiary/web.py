@@ -254,6 +254,18 @@ def attachment_delete(aid: int, next: Annotated[str, Form()] = "/"):
     return _act(lambda c: attachments.delete(c, aid), next, "File removed")
 
 
+@app.post("/update/{update_id}/pin")
+def update_pin(update_id: int, next: Annotated[str, Form()] = "/"):
+    """Toggle 'pinned' on an update: pinned updates always show under the task."""
+    try:
+        with get_db() as c:
+            tasks.pin_update(c, update_id)
+            on = c.execute("SELECT pinned FROM task_updates WHERE id = ?", (update_id,)).fetchone()["pinned"]
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return _redirect(next, "📌 Update pinned" if on else "Update unpinned")
+
+
 @app.post("/update/{update_id}/delete")
 def update_delete(update_id: int, next: Annotated[str, Form()] = "/"):
     return _act(lambda c: tasks.delete_update(c, update_id), next, "Update deleted")

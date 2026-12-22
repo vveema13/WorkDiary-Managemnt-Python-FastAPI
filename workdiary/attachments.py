@@ -146,7 +146,7 @@ def attach_files(c: sqlite3.Connection, tasks_: list[dict], confirmations: list[
                 by_update.setdefault(a["update_id"], []).append(a)
             if a["confirmation_id"]:
                 by_conf.setdefault(a["confirmation_id"], []).append(a)
-        for key in ("updates", "recent_updates", "older_updates"):
+        for key in ("updates", "pinned_updates", "recent_updates", "older_updates"):
             for u in t.get(key) or []:
                 u["files"] = by_update.get(u["id"], [])
         for cf in t.get("confirms") or []:

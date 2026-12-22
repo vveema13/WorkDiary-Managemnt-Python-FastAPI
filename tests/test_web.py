@@ -214,3 +214,19 @@ def test_remove_wrong_confirmation_web():
         home = client.get("/").text
         assert "Wrong thing" not in home and 'id="blocked"' not in home
         assert "Wrong thing" not in client.get("/task/1").text
+
+
+def test_pin_update_web():
+    with TestClient(app) as client:
+        client.post("/capture", data={"text": "Task A", "source": "planned"})
+        client.post("/task/1/update", data={"text": "Important: vendor contact is Radhe", "next": "/"})
+        for i in range(4):
+            client.post("/task/1/update", data={"text": f"step {i}", "next": "/"})
+        r = client.post("/update/1/pin", data={"next": "/"}, follow_redirects=False)
+        assert "pinned" in r.headers["location"]
+        home = client.get("/").text
+        assert 'class="upd-list pinned-list"' in home and "Important: vendor contact is Radhe" in home.split("older update")[0]
+        assert "📌 Pinned" in client.get("/task/1").text
+        r = client.post("/update/1/pin", data={"next": "/"}, follow_redirects=False)
+        assert "unpinned" in r.headers["location"]
+        assert client.post("/update/99/pin", data={"next": "/"}).status_code == 404

@@ -408,3 +408,17 @@ pre.note { white-space: pre-wrap; font-family: inherit; margin: 6px 0 0; }
   .files-table th:nth-child(4), .files-table td:nth-child(4) { display: none; }
   .sec:has(> .sec-body .files-table) .sec-body { overflow-x: auto; }
 }
+
+/* ---------- pinned updates ---------- */
+ul.upd-list li { align-items: flex-start; }
+ul.upd-list .upd-body { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.upd-pin { margin: 0; flex: none; }
+.upd-pin .icon { font-size: .72rem; padding: 0 4px; line-height: 1.4; opacity: 0; filter: grayscale(1); transition: opacity .12s; }
+ul.upd-list li:hover .upd-pin .icon, .upd-pin .icon:focus-visible { opacity: .55; }
+.upd-pin .icon:hover { opacity: 1 !important; filter: none; }
+.upd-pin .icon.on { opacity: 1; filter: none; }
+@media (hover: none) { .upd-pin .icon { opacity: .4; } }
+ul.upd-list.pinned-list li { border-left-color: var(--warn, #d97706); background: color-mix(in srgb, var(--warn, #d97706) 7%, transparent); color: var(--text); border-radius: 0 6px 6px 0; }
+ul.upd-list.pinned-list + ul.upd-list { margin-top: 4px; }
+ul.updates li.pinned { border-left-color: var(--warn, #d97706); background: color-mix(in srgb, var(--warn, #d97706) 7%, transparent); }
+.pin-tag { color: var(--warn, #d97706); font-weight: 600; }

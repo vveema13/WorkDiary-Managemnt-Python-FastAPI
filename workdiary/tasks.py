@@ -636,10 +636,21 @@ def delete_update(c: sqlite3.Connection, update_id: int) -> int:
     return r["task_id"]
 
 
+def pin_update(c: sqlite3.Connection, update_id: int, pinned: bool | None = None) -> int:
+    """Pin (or unpin; default toggles) an update so it always shows under the task. Returns task id."""
+    r = c.execute("SELECT task_id, pinned FROM task_updates WHERE id = ?", (update_id,)).fetchone()
+    if not r:
+        raise LookupError(f"Update {update_id} not found")
+    new = (not r["pinned"]) if pinned is None else pinned
+    c.execute("UPDATE task_updates SET pinned = ? WHERE id = ?", (int(new), update_id))
+    return r["task_id"]
+
+
 def attach_updates(c: sqlite3.Connection, items: list[dict], shown: int | None = None) -> list[dict]:
     """Add progress updates to each task dict (one query for the whole list).
 
-    updates: all, newest first · recent_updates: the newest `shown` · older_updates: the rest ·
+    updates: all, newest first · pinned_updates: pinned ones (always shown) ·
+    recent_updates: the newest `shown` of the rest · older_updates: the rest ·
     last_update / last_update_at / update_count for convenience.
     """
     if shown is None:
@@ -656,8 +667,10 @@ def attach_updates(c: sqlite3.Connection, items: list[dict], shown: int | None =
     for t in items:
         ups = by_task.get(t["id"], [])
         t["updates"] = ups
-        t["recent_updates"] = ups[:shown]
-        t["older_updates"] = ups[shown:]
+        rest = [u for u in ups if not u["pinned"]]
+        t["pinned_updates"] = [u for u in ups if u["pinned"]]
+        t["recent_updates"] = rest[:shown]
+        t["older_updates"] = rest[shown:]
         t["update_count"] = len(ups)
         t["last_update"] = ups[0]["text"] if ups else None
         t["last_update_at"] = ups[0]["at"] if ups else None

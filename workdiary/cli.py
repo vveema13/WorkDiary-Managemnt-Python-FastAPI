@@ -69,6 +69,10 @@ def _task_line(t: dict, note: str = "") -> None:
                     + (f" ({cf['trigger_condition']})" if cf["trigger_condition"] else ""), fg="magenta")
     if t.get("next_step") and t["status"] in tasks.OPEN_STATUSES:
         typer.secho(f"             ➜ next: {t['next_step']}", fg="magenta")
+    for u in t.get("pinned_updates", []):
+        text = u["text"].replace("\n", " ")
+        typer.echo("             " + typer.style(f"📌 {_when(u['at'])}", fg="yellow") + " "
+                   + text[:110] + ("…" if len(text) > 110 else ""))
     for i, u in enumerate(t.get("recent_updates", [])):
         text = u["text"].replace("\n", " ")
         text = text[:110] + ("…" if len(text) > 110 else "")
@@ -225,7 +229,7 @@ def show(task_id: int):
     if updates:
         typer.secho(f"\n  💬 UPDATES ({len(updates)}, newest first)", bold=True)
         for u in updates:
-            typer.secho(f"    {_when(u['at'])}", fg="cyan")
+            typer.secho(f"    {'📌 ' if u['pinned'] else ''}{_when(u['at'])}  [u{u['id']}]", fg="yellow" if u["pinned"] else "cyan")
             typer.echo("\n".join("      " + ln for ln in u["text"].splitlines()))
     if files:
         typer.secho(f"\n  📎 DOCUMENTS ({len(files)})", bold=True)
@@ -396,6 +400,18 @@ def unwait(task_id: int, cid: CidOpt = None,
     except (LookupError, ValueError) as e:
         _fail(str(e))
     _ok(f"#{task_id}: " + ("removed" if mistake else "no longer waiting for") + f" {cf['what'] or 'that confirmation'}")
+
+
+@app.command("pin-update")
+def pin_update(update_id: Annotated[int, typer.Argument(help="Update id — shown as [uN] by `wd show`")],
+               off: Annotated[bool, typer.Option("--off", help="Unpin")] = False):
+    """Pin an update so it always shows under its task (ids from `wd show`)."""
+    try:
+        with get_db() as c:
+            tid = tasks.pin_update(c, update_id, not off)
+    except LookupError as e:
+        _fail(str(e))
+    _ok(f"#{tid}: update u{update_id} " + ("unpinned" if off else "📌 pinned"))
 
 
 @app.command()

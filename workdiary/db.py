@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS task_updates (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   at      TEXT NOT NULL,
-  text    TEXT NOT NULL
+  text    TEXT NOT NULL,
+  pinned  INTEGER NOT NULL DEFAULT 0   -- pinned updates always show under the task
 );
 CREATE INDEX IF NOT EXISTS idx_updates_task ON task_updates(task_id, id);
 
@@ -136,6 +137,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
 # Columns added after the first release: (table, column, DDL). Applied to existing databases on startup.
 MIGRATIONS = [
     ("tasks", "pinned", "ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
+    ("task_updates", "pinned", "ALTER TABLE task_updates ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
 ]
 
 
@@ -254,11 +256,11 @@ def init_db() -> None:
     if _tasks_needs_rebuild():
         _rebuild_tasks()
     with get_db() as c:
-        existing = {r["name"] for r in c.execute("PRAGMA table_info(tasks)")}
-        if existing:  # add any later columns before the schema's indexes reference them
-            for table, column, ddl in MIGRATIONS:
-                if table == "tasks" and column not in existing:
-                    c.execute(ddl)
+        # add any later columns (to tables that already exist) before the schema's indexes reference them
+        for table, column, ddl in MIGRATIONS:
+            existing = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+            if existing and column not in existing:
+                c.execute(ddl)
         c.executescript(SCHEMA)
         c.executemany(
             "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", DEFAULT_SETTINGS.items()

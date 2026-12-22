@@ -119,9 +119,13 @@
   </form>
   {% if updates %}
   <ul class="updates">
-    {% for u in updates %}
-    <li class="{{ 'latest' if loop.first }}">
-      <div class="update-when">{{ u.at | when }}{% if loop.first %} · latest{% endif %}
+    {% for u in updates | sort(attribute='pinned', reverse=true) %}
+    <li class="{{ 'latest' if u.id == updates[0].id }}{{ ' pinned' if u.pinned }}">
+      <div class="update-when">{% if u.pinned %}<b class="pin-tag">📌 Pinned</b> · {% endif %}{{ u.at | when }}{% if u.id == updates[0].id %} · latest{% endif %}
+        <form method="post" action="/update/{{ u.id }}/pin" class="inline">
+          <input type="hidden" name="next" value="{{ self_url }}#updates">
+          <button class="btn ghost small" title="{{ 'Unpin' if u.pinned else 'Pin — always show under the task' }}">{{ 'Unpin' if u.pinned else '📌 Pin' }}</button>
+        </form>
         <form method="post" action="/update/{{ u.id }}/delete" class="inline" onsubmit="return confirm('Delete this update?')">
           <input type="hidden" name="next" value="/task/{{ t.id }}?next={{ next | urlencode }}">
           <button class="btn ghost small" title="Delete update">✕</button>

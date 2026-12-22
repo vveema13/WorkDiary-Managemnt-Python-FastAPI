@@ -616,3 +616,21 @@ def test_backup_mirrors_attachments(conn, tmp_path):
     export.backup_db()
     copied = list((config.BACKUP_DIR / "attachments").rglob("*.txt"))
     assert len(copied) == 1 and copied[0].read_bytes() == b"hello"
+
+
+def test_pinned_update_always_shown(conn):
+    tid = tasks.add_task(conn, "SIP trunking")
+    first = tasks.add_update(conn, tid, "Key decision: use port 5060")
+    for i in range(5):
+        tasks.add_update(conn, tid, f"progress {i}")
+    t = tasks.attach_updates(conn, [tasks.get_task(conn, tid)], shown=3)[0]
+    assert first in [u["id"] for u in t["older_updates"]]               # buried before pinning
+    tasks.pin_update(conn, first)
+    t = tasks.attach_updates(conn, [tasks.get_task(conn, tid)], shown=3)[0]
+    assert [u["id"] for u in t["pinned_updates"]] == [first]
+    assert len(t["recent_updates"]) == 3 and first not in [u["id"] for u in t["recent_updates"] + t["older_updates"]]
+    assert t["last_update"] == "progress 4"                              # "latest" is still the newest
+    tasks.pin_update(conn, first)                                        # toggle off
+    assert tasks.attach_updates(conn, [tasks.get_task(conn, tid)])[0]["pinned_updates"] == []
+    with pytest.raises(LookupError):
+        tasks.pin_update(conn, 999)
