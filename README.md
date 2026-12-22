@@ -7,6 +7,9 @@ what comes up, and it sends reminders by **email**, **Microsoft Teams** and **ma
 wd add 'Prod: payment webhook failing !high #incident @16:30'
 ```
 
+**Changing the code?** Start with the developer guide: [docs/DEVELOPER.md](docs/DEVELOPER.md). It's written for PHP
+developers who are new to Python.
+
 ---
 
 ## A. Stack & architecture
