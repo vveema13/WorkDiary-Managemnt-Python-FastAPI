@@ -683,3 +683,7 @@ ol.ms-editor details.ms-rem, ol.ms-editor .ms-tools { margin-top: 4px; }
   .ms-fields .ms-d { flex-basis: 100%; text-align: left; white-space: normal; }
   details.ms-rem[open] > .ms-remf { right: auto; left: 0; width: min(290px, calc(100vw - 60px)); }
 }
+
+.merge-box { margin: -4px 0 8px; }
+.merge-box[open] > summary { margin-bottom: 8px; }
+.merge-box .btn.primary { align-self: flex-start; }

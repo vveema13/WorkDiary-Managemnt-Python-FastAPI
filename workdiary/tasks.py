@@ -596,6 +596,58 @@ def roll_all(c: sqlite3.Connection, day: date | None = None) -> int:
     return len(ids)
 
 
+_PRIO_RANK = {"low": 0, "medium": 1, "high": 2}
+_STATUS_RANK = {"done": 0, "dropped": 0, "pending": 1, "in_progress": 2, "waiting": 3}
+
+
+def merge_tasks(c: sqlite3.Connection, keep_id: int, other_id: int, title: str | None = None) -> int:
+    """Merge task `other_id` into `keep_id` and delete `other_id`.
+
+    Moves updates, confirmations, documents (files too), milestones (appended) and history. The kept task
+    takes the higher priority, the more active status, the earlier due date, both tags and descriptions,
+    stays pinned if either was, and gets a timeline note. Returns keep_id."""
+    if keep_id == other_id:
+        raise ValueError("Pick two different tasks to merge")
+    keep, other = _require(c, keep_id), _require(c, other_id)
+    tags = ",".join(dict.fromkeys(x for x in (keep["tags"] + "," + other["tags"]).split(",") if x))
+    desc = "\n\n".join(d for d in (keep["description"], other["description"]) if d and d.strip())
+    dues = [d for d in (keep["due_date"], other["due_date"]) if d]
+    reminds = [r for r, sent in ((keep["remind_at"], keep["reminded_at"]), (other["remind_at"], other["reminded_at"]))
+               if r and not sent]
+    status = max((keep["status"], other["status"]), key=lambda x: _STATUS_RANK.get(x, 1))
+    if status in ("done", "dropped") and "pending" in (keep["status"], other["status"]):
+        status = "pending"
+    c.execute(
+        "UPDATE tasks SET title = ?, priority = ?, status = ?, tags = ?, description = ?, due_date = ?, "
+        "pinned = ?, carry_count = ?, original_date = ?, next_step = ?, remind_at = ?, reminded_at = ?, "
+        "updated_at = ? WHERE id = ?",
+        ((title or keep["title"]).strip(), max((keep["priority"], other["priority"]), key=lambda x: _PRIO_RANK.get(x, 1)),
+         status, tags, desc, min(dues) if dues else None, int(bool(keep["pinned"] or other["pinned"])),
+         max(keep["carry_count"], other["carry_count"]), min(keep["original_date"], other["original_date"]),
+         keep["next_step"] or other["next_step"], min(reminds) if reminds else None, None if reminds else keep["reminded_at"],
+         now_str(), keep_id))
+    for table in ("task_updates", "confirmations", "task_events"):
+        c.execute(f"UPDATE {table} SET task_id = ? WHERE task_id = ?", (keep_id, other_id))
+    # milestones: append after the kept task's own
+    start = c.execute("SELECT COALESCE(MAX(position), 0) FROM milestones WHERE task_id = ?", (keep_id,)).fetchone()[0]
+    c.execute("UPDATE milestones SET task_id = ?, position = position + ? WHERE task_id = ?", (keep_id, start, other_id))
+    c.execute("UPDATE attachments SET task_id = ? WHERE task_id = ?", (keep_id, other_id))
+    _note(c, keep_id, f"🔀 Merged task #{other_id} “{other['title']}” into this task")
+    _event(c, keep_id, "merged")
+    c.execute("DELETE FROM tasks WHERE id = ?", (other_id,))
+    if status == "waiting" or keep["status"] == "waiting" or other["status"] == "waiting":
+        _sync_blocked(c, keep_id)
+    # last: move the documents' files on disk (one folder per task)
+    from . import attachments
+    src, dst = attachments.root() / str(other_id), attachments.root() / str(keep_id)
+    if src.is_dir():
+        dst.mkdir(parents=True, exist_ok=True)
+        for f in src.iterdir():
+            f.rename(dst / f.name)
+        src.rmdir()
+    return keep_id
+
+
 def delete_task(c: sqlite3.Connection, task_id: int) -> None:
     from . import attachments
     _require(c, task_id)

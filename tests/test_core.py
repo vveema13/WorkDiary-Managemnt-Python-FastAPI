@@ -705,3 +705,30 @@ def test_milestone_advance_warning_and_reminder(conn, monkeypatch):
     assert sent[0].title == "🏁 UAT Signoff" and sent[0].summary == "Ask Ops for the test report"
     with pytest.raises(ValueError):
         ms.edit(conn, b, warn_days=99)
+
+
+def test_merge_tasks_moves_everything(conn):
+    import io
+    from workdiary import attachments, milestones as ms
+    a = tasks.add_task(conn, "Ubona BOT :: Testing", tags="ubona")
+    b = tasks.add_task(conn, "UBONA TO OZ :: SIP trunking", priority="high", tags="sip,ubona", due_date=TODAY.isoformat())
+    tasks.set_status(conn, b, "in_progress")
+    tasks.add_update(conn, a, "UAT number shared")
+    tasks.add_update(conn, b, "curl received")
+    tasks.add_confirmation(conn, b, "Which IVR goes to BOT")
+    fid = attachments.save(conn, b, "flow.pdf", io.BytesIO(b"%PDF"))
+    ms.add(conn, a, "Bot development")
+    ms.add(conn, b, "SIP trunking")
+    tasks.merge_tasks(conn, a, b, "Ubona :: BOT + SIP trunking")
+    assert tasks.get_task(conn, b) is None
+    t = tasks.get_task(conn, a)
+    assert t["title"] == "Ubona :: BOT + SIP trunking" and t["priority"] == "high" and t["status"] == "in_progress"
+    assert t["tags"] == "ubona,sip" and t["due_date"] == TODAY.isoformat()
+    texts = [u["text"] for u in tasks.get_updates(conn, a)]
+    assert "UAT number shared" in texts and "curl received" in texts and any("Merged task" in x for x in texts)
+    assert len(tasks.task_confirmations(conn, a)) == 1
+    f = attachments.get(conn, fid)
+    assert f["task_id"] == a and attachments.path_of(f).read_bytes() == b"%PDF"
+    assert [m["title"] for m in ms.for_task(conn, a)] == ["Bot development", "SIP trunking"]
+    with pytest.raises(ValueError):
+        tasks.merge_tasks(conn, a, a)

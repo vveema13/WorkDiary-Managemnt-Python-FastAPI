@@ -137,6 +137,20 @@
   </div>
 </form>
 </section>
+{% if merge_opts %}
+<details class="merge-box">
+  <summary class="btn small">🔀 Merge another task into this one…</summary>
+  <form method="post" action="/task/{{ t.id }}/merge" class="wform card-in"
+        onsubmit="return confirm('Merge the chosen task into this one? Its updates, confirmations, documents, milestones and history move here, and it is removed.')">
+    <input type="hidden" name="next" value="/task/{{ t.id }}?next={{ next | urlencode }}">
+    <label>Task to merge in<select name="other" required>
+      {% for x in merge_opts %}<option value="{{ x.id }}">#{{ x.id }} {{ x.title | truncate(60) }}</option>{% endfor %}</select></label>
+    <label>Name of the combined task<input name="title" value="{{ t.title }}"></label>
+    <p class="muted small">Updates, confirmations, documents, milestones and history all move to this task. The other task is removed.</p>
+    <button class="btn primary small">Merge tasks</button>
+  </form>
+</details>
+{% endif %}
 <form method="post" action="/task/{{ t.id }}/delete" class="danger-zone" onsubmit="return confirm('Delete this task permanently? (Use Drop to keep it in history.)')">
   <input type="hidden" name="next" value="{{ next }}">
   <button class="btn danger small">Delete permanently</button>

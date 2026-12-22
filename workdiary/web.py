@@ -369,6 +369,13 @@ def confirmation_cancel(cid: int, next: Annotated[str, Form()] = "/"):
 
 # --------------------------------------------------------------------------- milestones
 
+@app.post("/task/{task_id}/merge")
+def task_merge(task_id: int, other: Annotated[int, Form()], title: Annotated[str, Form()] = "",
+               next: Annotated[str, Form()] = "/"):
+    """Merge task `other` into this one (the other task is removed)."""
+    return _act(lambda c: tasks.merge_tasks(c, task_id, other, title or None), next, f"🔀 Merged #{other} into #{task_id}")
+
+
 @app.post("/task/{task_id}/milestones")
 def milestones_add(task_id: int, text: Annotated[str, Form()] = "", target_date: Annotated[str, Form()] = "",
                    next: Annotated[str, Form()] = "/"):
@@ -479,8 +486,10 @@ def task_edit(request: Request, task_id: int, next: str = "/"):
         attachments.attach_files(c, [t])
         milestones.attach(c, [t])
         ms_sources = milestones.sources(c, task_id)
+        merge_opts = tasks.rows(c, "SELECT id, title FROM tasks WHERE id != ? AND status IN ('pending','in_progress','waiting') "
+                                   "ORDER BY plan_date DESC, id DESC LIMIT 100", (task_id,))
     return _render(request, "edit.html", t=t, events=events, updates=updates, confs=confs, next=next,
-                   ms_sources=ms_sources)
+                   ms_sources=ms_sources, merge_opts=merge_opts)
 
 
 @app.post("/task/{task_id}")

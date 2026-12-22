@@ -407,6 +407,20 @@ def unwait(task_id: int, cid: CidOpt = None,
     _ok(f"#{task_id}: " + ("removed" if mistake else "no longer waiting for") + f" {cf['what'] or 'that confirmation'}")
 
 
+@app.command()
+def merge(keep: Annotated[int, typer.Argument(help="Task to keep")],
+          other: Annotated[int, typer.Argument(help="Task to merge into it (removed afterwards)")],
+          title: Annotated[str | None, typer.Option("--title", help="Name for the combined task")] = None):
+    """Merge one task into another:  wd merge 2 5 --title 'Ubona :: BOT + SIP trunking'"""
+    try:
+        with get_db() as c:
+            tasks.merge_tasks(c, keep, other, title)
+            t = tasks.get_task(c, keep)
+    except (LookupError, ValueError) as e:
+        _fail(str(e))
+    _ok(f"🔀 Merged #{other} into #{keep}: {t['title']}")
+
+
 @app.command("ms")
 def ms_cmd(task_id: int, text: Annotated[list[str] | None, typer.Argument(help="Milestones: 'A -> B -> C'")] = None,
            target: Annotated[str | None, typer.Option("--target", "-t", help="Target date (when adding one)")] = None):
@@ -751,13 +765,27 @@ def serve(host: Annotated[str, typer.Option()] = config.HOST,
     import uvicorn
     # Check the port first: uvicorn starts the app (and the reminder scheduler) before binding, so a second
     # copy — e.g. the login agent while a terminal `wd serve` runs — must bail out before that happens.
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        try:
-            sock.bind((host, port))
-        except OSError:
-            typer.secho(f"Port {port} is already in use — Work Diary is probably already running "
-                        f"(http://localhost:{port}).", fg="yellow", err=True)
-            raise typer.Exit(1)
+    import time
+
+    def port_free() -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            # same option uvicorn uses: a just-closed port (TIME_WAIT) is free; a listening one is not
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind((host, port))
+                return True
+            except OSError:
+                return False
+
+    # On a restart the old copy may still be shutting down: give it a few seconds before giving up.
+    for _ in range(10):
+        if port_free():
+            break
+        time.sleep(0.5)
+    else:
+        typer.secho(f"Port {port} is already in use — Work Diary is probably already running "
+                    f"(http://localhost:{port}).", fg="yellow", err=True)
+        raise typer.Exit(1)
     if no_scheduler:
         os.environ["WORKDIARY_NO_SCHEDULER"] = "1"
     typer.secho(f"📓 Work Diary on http://localhost:{port}  (data: {config.DB_PATH})", bold=True)
