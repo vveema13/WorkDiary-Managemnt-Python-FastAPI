@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   pinned        INTEGER NOT NULL DEFAULT 0,         -- 1 = always at the top of Today until done
   due_date      TEXT,                               -- YYYY-MM-DD (optional)
   remind_at     TEXT,                               -- 'YYYY-MM-DD HH:MM' local (optional)
+  remind_note   TEXT,                               -- what to do when the reminder fires (optional)
   reminded_at   TEXT,
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL,
@@ -153,6 +154,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
 # Columns added after the first release: (table, column, DDL). Applied to existing databases on startup.
 MIGRATIONS = [
     ("tasks", "pinned", "ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
+    ("tasks", "remind_note", "ALTER TABLE tasks ADD COLUMN remind_note TEXT"),
     ("task_updates", "pinned", "ALTER TABLE task_updates ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
     ("milestones", "warn_days", "ALTER TABLE milestones ADD COLUMN warn_days INTEGER NOT NULL DEFAULT 2"),
     ("milestones", "remind_at", "ALTER TABLE milestones ADD COLUMN remind_at TEXT"),

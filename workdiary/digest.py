@@ -180,6 +180,11 @@ def due_alert(items: list[dict], day: date | None = None, followups: list[dict] 
 
 
 def task_reminder(t: dict) -> Message:
+    """The note you wrote ("what to do now") leads; the task follows for context."""
+    note = (t.get("remind_note") or "").strip()
+    if note:
+        return Message(kind="task", title=f"⏰ {note}", summary=f"Reminder for: {t['title']}",
+                       sections=[Section("What to do", [note]), Section("Task", [task_line(t)])])
     summary = t["description"][:200] if t.get("description") else (
         f"Due {_short(t['due_date'])}" if t.get("due_date") else "Reminder")
     return Message(kind="task", title=f"⏰ {t['title']}", summary=summary,

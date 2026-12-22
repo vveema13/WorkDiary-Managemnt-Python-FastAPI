@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_pill, prio_label, confirmation_form, confirmation_actions, file_chips, file_pick, file_icon, file_source, ms_date, ms_tick, ms_add_form with context %}
+{% from "_macros.html" import status_pill, prio_label, confirmation_form, confirmation_actions, file_chips, file_pick, file_icon, file_source, ms_date, ms_tick, ms_add_form, ms_order_tools, ms_insert with context %}
 {% block title %}#{{ t.id }} {{ t.title }} · Work Diary{% endblock %}
 {% block content %}
 {% set self_url = '/task/' ~ t.id ~ '?next=' ~ (next | urlencode) %}
@@ -15,9 +15,10 @@
   </div>
   <div class="sec-body">
     {% if t.milestones %}
-    <ol class="ms-editor">
+    <p class="muted small ms-help">Drag ⠿ or use ↑ ↓ to change the order. ＋ adds a new milestone right after that one.</p>
+    <ol class="ms-editor ms-sortable" data-order-url="/task/{{ t.id }}/milestones/order" data-next="{{ self_url }}#milestones">
       {% for m in t.milestones %}
-      <li class="{{ 'done' if m.done_at }}{{ ' cur' if m.is_current }}{{ ' late' if m.late }}">
+      <li class="{{ 'done' if m.done_at }}{{ ' cur' if m.is_current }}{{ ' late' if m.late }}" data-id="{{ m.id }}">
         {{ ms_tick(m, self_url ~ '#milestones') }}
         <span class="ms-n">{{ m.n }}</span>
         <form method="post" action="/milestone/{{ m.id }}/edit" class="ms-fields">
@@ -42,9 +43,8 @@
         </details>
         {% endif %}
         <div class="ms-tools">
-          <form method="post" action="/milestone/{{ m.id }}/move"><input type="hidden" name="next" value="{{ self_url }}#milestones">
-            <button class="icon" name="step" value="-1" title="Move up" aria-label="Move up" {{ 'disabled' if loop.first }}>↑</button>
-            <button class="icon" name="step" value="1" title="Move down" aria-label="Move down" {{ 'disabled' if loop.last }}>↓</button></form>
+          {{ ms_order_tools(m, self_url ~ '#milestones', loop.first, loop.last) }}
+          {{ ms_insert(m, t, self_url ~ '#milestones') }}
           <form method="post" action="/milestone/{{ m.id }}/delete" onsubmit="return confirm('Delete milestone “{{ m.title | e }}”?')">
             <input type="hidden" name="next" value="{{ self_url }}#milestones">
             <button class="icon remove" title="Delete milestone" aria-label="Delete milestone">✕</button></form>
@@ -127,6 +127,7 @@
     <label>Planned for <input type="date" name="plan_date" value="{{ t.plan_date }}" required></label>
     <label>Due date <input type="date" name="due_date" value="{{ t.due_date or '' }}"></label>
     <label>Remind me at <input type="datetime-local" name="remind_at" value="{{ (t.remind_at or '').replace(' ', 'T') }}"></label>
+    <label>Reminder note: what to do then <input name="remind_note" maxlength="300" value="{{ t.remind_note or '' }}" placeholder="e.g. Send the UAT report to Radhe"></label>
   </div>
   <label>Tags <input name="tags" value="{{ t.tags.replace(',', ', ') }}" placeholder="comma or space separated"></label>
   <label>➜ Next step <input name="next_step" value="{{ t.next_step }}" placeholder="The very next action (shown under the task)"></label>

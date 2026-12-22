@@ -194,7 +194,7 @@ def _act(fn, next_url: str, ok_msg: str):
 
 @app.post("/task/{task_id}/status")
 def task_status(task_id: int, status: Annotated[str, Form()], next: Annotated[str, Form()] = "/"):
-    labels = {"done": "Done ✓", "in_progress": "Started", "pending": "Back to pending", "dropped": "Dropped"}
+    labels = {"done": "Done ✓", "in_progress": "In progress", "pending": "To do", "dropped": "Dropped"}
     return _act(lambda c: tasks.set_status(c, task_id, status), next, f"#{task_id}: {labels.get(status, status)}")
 
 
@@ -214,10 +214,15 @@ def task_pin(task_id: int, pinned: Annotated[str, Form()] = "1", next: Annotated
 
 
 @app.post("/task/{task_id}/remind")
-def task_remind(task_id: int, when: Annotated[str, Form()], next: Annotated[str, Form()] = "/"):
+def task_remind(task_id: int, when: Annotated[str, Form()], custom: Annotated[str, Form()] = "",
+                note: Annotated[str, Form()] = "", next: Annotated[str, Form()] = "/"):
+    if when == "custom":
+        if not custom:
+            return _redirect(next, "⚠️ Pick a date and time for the reminder")
+        when = custom
     try:
         with get_db() as c:
-            at = tasks.set_reminder(c, task_id, when)
+            at = tasks.set_reminder(c, task_id, when, note=note)
     except LookupError as e:
         raise HTTPException(404, str(e))
     except ValueError as e:
@@ -378,12 +383,23 @@ def task_merge(task_id: int, other: Annotated[int, Form()], title: Annotated[str
 
 @app.post("/task/{task_id}/milestones")
 def milestones_add(task_id: int, text: Annotated[str, Form()] = "", target_date: Annotated[str, Form()] = "",
-                   next: Annotated[str, Form()] = "/"):
+                   after: Annotated[str, Form()] = "", next: Annotated[str, Form()] = "/"):
     out = {}
+    pos = None if after in ("", "end") else (0 if after == "start" else int(after))
     def go(c):
-        out["n"] = len(milestones.add(c, task_id, text, target_date or None))
+        out["n"] = len(milestones.add(c, task_id, text, target_date or None, pos))
     r = _act(go, next, "")
     return r if "n" not in out else _redirect(next, f"🏁 {out['n']} milestone(s) added")
+
+
+@app.post("/task/{task_id}/milestones/order")
+def milestones_order(task_id: int, ids: Annotated[str, Form()], next: Annotated[str, Form()] = "/"):
+    """New order from drag and drop: ids='12,9,10,11'."""
+    try:
+        order = [int(x) for x in ids.split(",") if x.strip()]
+    except ValueError:
+        return _redirect(next, "⚠️ Bad milestone order")
+    return _act(lambda c: milestones.reorder(c, task_id, order), next, "Milestone order saved")
 
 
 @app.post("/task/{task_id}/milestones/copy")
@@ -503,6 +519,7 @@ def task_save(task_id: int,
               due_date: Annotated[str, Form()] = "",
               tags: Annotated[str, Form()] = "",
               remind_at: Annotated[str, Form()] = "",
+              remind_note: Annotated[str, Form()] = "",
               pinned: Annotated[str, Form()] = "",
               next_step: Annotated[str, Form()] = "",
               next: Annotated[str, Form()] = "/"):
@@ -510,7 +527,8 @@ def task_save(task_id: int,
         with get_db() as c:
             tasks.update_task(c, task_id, title=title, description=description, priority=priority,
                               status=status, source=source, plan_date=plan_date, due_date=due_date,
-                              tags=tags, remind_at=remind_at, pinned=bool(pinned), next_step=next_step)
+                              tags=tags, remind_at=remind_at, remind_note=remind_note if remind_at else "",
+                              pinned=bool(pinned), next_step=next_step)
     except LookupError:
         raise HTTPException(404, "Task not found")
     except ValueError as e:

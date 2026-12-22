@@ -294,3 +294,38 @@ def test_milestones_web():
         assert "0 of 3" in client.get("/").text
         client.post("/milestone/3/delete", data={"next": "/"})
         assert "milestones" in client.get("/export/json").text
+
+
+def test_milestone_order_web():
+    with TestClient(app) as client:
+        client.post("/capture", data={"text": "Ubona", "source": "planned"})
+        client.post("/task/1/milestones", data={"text": "A -> C", "next": "/"})
+        home = client.get("/").text
+        assert 'class="ms-list ms-sortable"' in home and "Add a milestone right after" in home and "ms-handle" in home
+        client.post("/task/1/milestones", data={"text": "B", "after": "1", "next": "/"})
+        page = client.get("/task/1").text
+        assert page.index('value="A"') < page.index('value="B"') < page.index('value="C"')
+        assert "After 1. A" in page and "At the start" in page
+        client.post("/task/1/milestones/order", data={"ids": "2,3,1", "next": "/"})
+        page = client.get("/task/1").text
+        assert page.index('value="C"') < page.index('value="B"') < page.index('value="A"')
+        r = client.post("/task/1/milestones/order", data={"ids": "1,2", "next": "/"}, follow_redirects=False)
+        assert "%E2%9A%A0" in r.headers["location"] or "⚠" in r.headers["location"]
+
+
+def test_status_button_and_reminder_note_web():
+    with TestClient(app) as client:
+        client.post("/capture", data={"text": "Ubona BOT", "source": "planned"})
+        home = client.get("/").text
+        assert 'class="pill status-btn st-todo"' in home and "Not started yet" in home
+        client.post("/task/1/status", data={"status": "in_progress", "next": "/"})
+        assert 'class="pill status-btn st-progress"' in client.get("/").text
+        r = client.post("/task/1/remind", data={"when": "custom", "custom": "2030-01-01T16:30",
+                                                "note": "Send UAT report to Radhe", "next": "/"}, follow_redirects=False)
+        assert "reminder+set" in r.headers["location"]
+        home = client.get("/").text
+        assert 'class="remind-line"' in home and "Send UAT report to Radhe" in home
+        r = client.post("/task/1/remind", data={"when": "custom", "custom": "", "next": "/"}, follow_redirects=False)
+        assert "Pick+a+date" in r.headers["location"]
+        client.post("/task/1/remind", data={"when": "none", "next": "/"})
+        assert 'class="remind-line"' not in client.get("/").text

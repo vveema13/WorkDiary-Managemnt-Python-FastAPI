@@ -223,6 +223,10 @@ wd export -f md -o ~/Desktop/diary.md   ·   wd backup   ·   wd open
 6. **~18:00, the EOD summary** lists what got done, what's still open (it carries forward automatically) and what came up.
 7. **Fridays:** look at **Review** for the week. At month end, switch to **Month**. **Export → Markdown** gives you a shareable diary.
 
+### Status and reminders on the task row
+- **Status:** click the status label next to the title (To do / In progress / Done / Dropped) to change it.
+- **Reminder with a note:** ⏰ **Remind**, type what you need to do then (e.g. "Send the UAT report to Radhe"), pick a time. The note is the headline of the notification, and shows under the task until it fires. CLI: `wd remind 2 4pm -n "Send UAT report"`.
+
 ### Milestones
 Break a task into stages and tick them off: **More → Add milestones**, then type them in order, e.g.
 `Bot development -> SIP trunking -> Testing -> Operation team testing -> UAT Signoff -> Go Live` (or one per line).
@@ -230,6 +234,7 @@ Break a task into stages and tick them off: **More → Add milestones**, then ty
 - The task page's **Milestones** section edits everything: name, **target date**, **done date** (correct it if you tick something late), order (↑ ↓), delete, and **Copy milestones** from another task to reuse a flow.
 - **Alerts:** each milestone with a target date warns you **2 days before** (change "Warn N days before" per milestone), then every day until it's done, including when it's late. Alerts arrive with the daily due alert and in the morning digest.
 - **Reminders:** 🔔 *Remind me* on a milestone sends a one-off reminder at the date/time you pick, with an optional note.
+- **Change the order:** drag the ⠿ handle, or use ↑ ↓, in the checklist under the task or on the task page. **Insert a step:** ＋ on any milestone adds a new one right after it, or pick **Where** (start / end / after a milestone) when adding several. The checklist closes when you click elsewhere or press Esc.
 - Ticks are written to the task's timeline (task page). CLI: `wd ms 12 "A -> B -> C"`, `wd ms 12` (list), `wd ms-done 12` (next one), `wd ms-done 12 3 --on 2026-12-20`, `--undo`.
 
 ### Pinned updates

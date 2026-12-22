@@ -72,6 +72,25 @@
             aria-label="{{ 'Mark not done' if m.done_at else 'Mark done' }}: {{ m.title }}">✓</button></form>
 {%- endmacro %}
 
+{# Reorder (drag handle + ↑ ↓) and "add after this" for one milestone. #}
+{% macro ms_order_tools(m, here, first, last) -%}
+  <span class="ms-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
+  <form method="post" action="/milestone/{{ m.id }}/move" class="ms-mv">{{ hidden_next(here) }}
+    <button class="icon" name="step" value="-1" title="Move up" aria-label="Move {{ m.title }} up" {{ 'disabled' if first }}>↑</button>
+    <button class="icon" name="step" value="1" title="Move down" aria-label="Move {{ m.title }} down" {{ 'disabled' if last }}>↓</button></form>
+{%- endmacro %}
+
+{% macro ms_insert(m, t, here) -%}
+<details class="ms-ins">
+  <summary class="icon" title="Add a milestone right after “{{ m.title }}”" aria-label="Add a milestone after {{ m.title }}">＋</summary>
+  <form method="post" action="/task/{{ t.id if t else m.task_id }}/milestones" class="ms-insf">{{ hidden_next(here) }}
+    <input type="hidden" name="after" value="{{ m.id }}">
+    <input name="text" required autocomplete="off" placeholder="New milestone after “{{ m.title | truncate(30) }}”" aria-label="New milestone name">
+    <button class="btn primary small">Add</button>
+  </form>
+</details>
+{%- endmacro %}
+
 {# Progress strip under a task: one segment per milestone, the next one named, and a quick "Mark done". #}
 {% macro ms_strip(t, here, live) -%}
 {% if t.ms_total %}
@@ -84,11 +103,12 @@
       {% if t.ms_current %}<span class="ms-next">Next: <b>{{ t.ms_current.title }}</b> {{ ms_date(t.ms_current) }}</span>
       {% else %}<span class="ms-next all">All milestones done</span>{% endif %}
     </summary>
-    <ol class="ms-list">
+    <ol class="ms-list ms-sortable" data-order-url="/task/{{ t.id }}/milestones/order" data-next="{{ here }}">
       {% for m in t.milestones %}
-      <li class="{{ 'done' if m.done_at }}{{ ' cur' if m.is_current }}{{ ' late' if m.late }}">
+      <li class="{{ 'done' if m.done_at }}{{ ' cur' if m.is_current }}{{ ' late' if m.late }}" data-id="{{ m.id }}">
         {{ ms_tick(m, here) }}<span class="ms-n">{{ m.n }}</span><span class="ms-t">{{ m.title }}</span>
         {%- if m.reminder_set %}<span class="ms-bell" title="Reminder {{ m.remind_at | when }}{{ ': ' ~ m.remind_note if m.remind_note }}">🔔 {{ m.remind_at | when_short }}</span>{% endif %}{{ ms_date(m) }}
+        <span class="ms-rowtools">{{ ms_order_tools(m, here, loop.first, loop.last) }}{{ ms_insert(m, t, here) }}</span>
       </li>
       {% endfor %}
     </ol>
@@ -106,7 +126,15 @@
 <form method="post" action="/task/{{ t.id }}/milestones" class="wform ms-add">{{ hidden_next(here) }}
   <label>Milestones, in order
     <textarea name="text" rows="3" required placeholder="Bot development -> SIP trunking -> Testing -> UAT sign-off -> Go live"></textarea></label>
-  <p class="muted small">Separate them with -> or put one per line. They're added after any existing ones.</p>
+  <p class="muted small">Separate them with -> or put one per line.</p>
+  {% if t.milestones %}
+  <label>Where
+    <select name="after">
+      <option value="end">At the end</option>
+      <option value="start">At the start</option>
+      {% for m in t.milestones %}<option value="{{ m.id }}">After {{ m.n }}. {{ m.title | truncate(40) }}</option>{% endfor %}
+    </select></label>
+  {% endif %}
   <button class="btn primary small">Add milestones</button>
 </form>
 {%- endmacro %}
@@ -151,24 +179,50 @@
 {% macro remind_pop(t, here) -%}
 {% set armed = t.remind_at and not t.reminded_at %}
 <details class="pop-wrap">
-  <summary class="act {{ 'on' if armed }}" title="{{ 'Reminder set for ' ~ (t.remind_at | when) ~ '. Click to change.' if armed else 'Get a reminder about this task' }}" aria-label="Reminder">⏰ <span class="act-l">{% if armed %}<span class="rtime">{{ t.remind_at | when_short }}</span>{% else %}Remind{% endif %}</span></summary>
-  <div class="pop">
-    <div class="pop-title">Remind me</div>
-    <form method="post" action="/task/{{ t.id }}/remind" class="presets">{{ hidden_next(here) }}
-      <button class="btn small" name="when" value="30m">in 30 min</button>
-      <button class="btn small" name="when" value="1h">in 1 hour</button>
-      <button class="btn small" name="when" value="2h">in 2 hours</button>
-      <button class="btn small" name="when" value="14:00">2 PM</button>
-      <button class="btn small" name="when" value="17:00">5 PM</button>
-      <button class="btn small" name="when" value="tomorrow 10:00">Tomorrow 10 AM</button>
+  <summary class="act {{ 'on' if armed }}" title="{{ 'Reminder set for ' ~ (t.remind_at | when) ~ (': ' ~ t.remind_note if t.remind_note else '') ~ '. Click to change.' if armed else 'Get a reminder about this task' }}" aria-label="Reminder">⏰ <span class="act-l">{% if armed %}<span class="rtime">{{ t.remind_at | when_short }}</span>{% else %}Remind{% endif %}</span></summary>
+  <div class="pop remind-pop">
+    <form method="post" action="/task/{{ t.id }}/remind" class="remind-form">{{ hidden_next(here) }}
+      <label class="pop-title" for="rn{{ t.id }}">What do you need to do then?</label>
+      <input id="rn{{ t.id }}" name="note" autocomplete="off" maxlength="300" value="{{ (t.remind_note or '') if armed else '' }}"
+             placeholder="e.g. Send the UAT report to Radhe (optional)">
+      <div class="pop-title">Remind me</div>
+      <div class="presets">
+        <button class="btn small" name="when" value="30m">in 30 min</button>
+        <button class="btn small" name="when" value="1h">in 1 hour</button>
+        <button class="btn small" name="when" value="2h">in 2 hours</button>
+        <button class="btn small" name="when" value="14:00">2 PM</button>
+        <button class="btn small" name="when" value="17:00">5 PM</button>
+        <button class="btn small" name="when" value="tomorrow 10:00">Tomorrow 10 AM</button>
+      </div>
+      <div class="inline-row">
+        <input type="datetime-local" name="custom" value="{{ (t.remind_at or '').replace(' ', 'T') }}" aria-label="Custom date and time">
+        <button class="btn small primary" name="when" value="custom">Set</button>
+      </div>
+      {% if t.remind_at %}<button class="btn ghost small clear-rem" name="when" value="none">Clear reminder</button>{% endif %}
     </form>
-    <form method="post" action="/task/{{ t.id }}/remind" class="inline-row">{{ hidden_next(here) }}
-      <input type="datetime-local" name="when" required value="{{ (t.remind_at or '').replace(' ', 'T') }}" aria-label="Custom time">
-      <button class="btn small primary">Set</button>
+  </div>
+</details>
+{%- endmacro %}
+
+{# Status as a button: shows the current status, click to change it. #}
+{% macro status_pop(t, here) -%}
+{% set labels = {'pending': 'To do', 'in_progress': 'In progress', 'waiting': 'Blocked', 'done': 'Done', 'dropped': 'Dropped'} %}
+{% set cls = {'pending': 'st-todo', 'in_progress': 'st-progress', 'waiting': 'st-blocked', 'done': 'st-done', 'dropped': 'st-dropped'} %}
+<details class="pop-wrap status-pop">
+  <summary class="pill status-btn {{ cls[t.status] }}" title="Change status" aria-label="Status: {{ labels[t.status] }}. Click to change.">{{ labels[t.status] }} <span class="caret">▾</span></summary>
+  <div class="pop menu status-menu">
+    <form method="post" action="/task/{{ t.id }}/status">{{ hidden_next(here) }}
+      {% for st, icon, hint in [('pending', '○', 'Not started yet'), ('in_progress', '▶', 'Working on it'),
+                                ('done', '✓', 'Finished'), ('dropped', '✕', "Won't do; kept in history")] %}
+      <button class="mi {{ 'cur' if t.status == st }}" name="status" value="{{ st }}" {{ 'disabled' if t.status == st }}>
+        <span class="mi-ic">{{ icon }}</span><span class="mi-lbl">{{ labels[st] }}{% if t.status == st %} <span class="mi-now">current</span>{% endif %}</span>
+        <span class="mi-sub">{{ hint }}</span></button>
+      {% endfor %}
     </form>
-    {% if t.remind_at %}
-    <form method="post" action="/task/{{ t.id }}/remind">{{ hidden_next(here) }}
-      <button class="btn ghost small" name="when" value="none">Clear reminder</button></form>
+    {% if t.status == 'waiting' %}
+    <p class="mi-note">Blocked by a confirmation you're waiting for. Choosing a status here stops it blocking (it stays tracked).</p>
+    {% else %}
+    <p class="mi-note">To block it until someone confirms, use More › Waiting for a confirmation.</p>
     {% endif %}
   </div>
 </details>
@@ -316,7 +370,7 @@
     <div class="tline">
       <a class="title" href="/task/{{ t.id }}?next={{ here | urlencode }}" title="Open task details">{{ t.title }}</a>
       {{ prio_label(t) }}
-      {{ status_pill(t) }}
+      {{ status_pop(t, here) }}
     </div>
     {% set meta_bits %}
       {% if t.due_date %}<span class="due {{ 'late' if live and t.due_date < today_iso() else ('today' if live and t.due_date == today_iso() else '') }}">Due {{ t.due_date | short }}</span>{% endif %}
@@ -330,6 +384,7 @@
       {% if t.file_count %}{{ docs_pop(t, here) }}{% endif %}
     {% endset %}
     {% if meta_bits | trim %}<div class="meta">{{ meta_bits }}</div>{% endif %}
+    {% if live and t.remind_at and not t.reminded_at %}<div class="remind-line" title="Reminder {{ t.remind_at | when }}">⏰ <b>{{ t.remind_at | when_short }}</b>{% if t.remind_note %} {{ t.remind_note }}{% else %} <span class="muted">reminder set</span>{% endif %}</div>{% endif %}
     {{ ms_strip(t, here, live) }}
     {% if live %}{{ confirm_lines(t, here) }}{% endif %}
     {% if t.next_step and live %}<div class="next-line"><span class="next-k">Next</span> {{ t.next_step }}</div>{% endif %}

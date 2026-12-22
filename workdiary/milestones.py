@@ -48,14 +48,29 @@ def _iso(d) -> str | None:
     return date.fromisoformat(str(d)[:10]).isoformat()        # validates; raises ValueError on junk
 
 
-def add(c: sqlite3.Connection, task_id: int, text: str, target_date: str | None = None) -> list[int]:
-    """Append milestones (one, or several from 'A -> B -> C'). Returns their ids."""
+def add(c: sqlite3.Connection, task_id: int, text: str, target_date: str | None = None,
+        after: int | None = None) -> list[int]:
+    """Add milestones (one, or several from 'A -> B -> C'). Returns their ids.
+
+    after: None = at the end · 0 = at the start · a milestone id = right after that milestone."""
     _require(c, task_id)
     titles = parse_titles(text)
     if not titles:
         raise ValueError("Type at least one milestone, e.g. Testing -> UAT sign-off -> Go live")
     target = _iso(target_date)
-    start = c.execute("SELECT COALESCE(MAX(position), 0) FROM milestones WHERE task_id = ?", (task_id,)).fetchone()[0]
+    _renumber(c, task_id)                                   # positions 1..n with no gaps
+    if after is None:
+        start = c.execute("SELECT COALESCE(MAX(position), 0) FROM milestones WHERE task_id = ?", (task_id,)).fetchone()[0]
+    else:
+        if after == 0:
+            start = 0
+        else:
+            ref = _get(c, after)
+            if ref["task_id"] != task_id:
+                raise ValueError("That milestone belongs to another task")
+            start = ref["position"]
+        c.execute("UPDATE milestones SET position = position + ? WHERE task_id = ? AND position > ?",
+                  (len(titles), task_id, start))
     ids = []
     for i, title in enumerate(titles, 1):
         cur = c.execute("INSERT INTO milestones(task_id, position, title, target_date, created_at) VALUES (?,?,?,?,?)",
@@ -132,6 +147,15 @@ def edit(c: sqlite3.Connection, mid: int, *, title: str | None = None, target_da
             if _iso(done_date) > today().isoformat():
                 raise ValueError("Done date can't be in the future")
             c.execute("UPDATE milestones SET done_at = ? WHERE id = ?", (_iso(done_date) + m["done_at"][10:], mid))
+
+
+def reorder(c: sqlite3.Connection, task_id: int, ids: list[int]) -> None:
+    """Save a new order (e.g. after drag and drop). `ids` must be exactly this task's milestones."""
+    current = {m["id"] for m in for_task(c, task_id)}
+    if set(ids) != current or len(ids) != len(current):
+        raise ValueError("The milestone list changed meanwhile. Reload the page and try again.")
+    for pos, mid in enumerate(ids, 1):
+        c.execute("UPDATE milestones SET position = ? WHERE id = ?", (pos, mid))
 
 
 def move(c: sqlite3.Connection, mid: int, step: int) -> None:

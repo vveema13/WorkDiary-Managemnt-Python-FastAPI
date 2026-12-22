@@ -74,6 +74,55 @@
     if (e.target.classList?.contains('ms-rem') && e.target.open)
       e.target.querySelector('.ms-remf')?.scrollIntoView({block: 'nearest'});
   }, true);
+  // Milestones: drag the ⠿ handle to reorder; the new order is saved as soon as you drop.
+  (() => {
+    let item = null, list = null, before = '';
+    const order = l => [...l.querySelectorAll(':scope > li[data-id]')].map(li => li.dataset.id).join(',');
+    document.addEventListener('pointerdown', e => {
+      const h = e.target.closest('.ms-sortable .ms-handle');
+      if (!h) return;
+      e.preventDefault();
+      item = h.closest('li'); list = item.parentElement; before = order(list);
+      item.classList.add('dragging');
+    });
+    document.addEventListener('pointermove', e => {
+      if (!item) return;
+      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('li[data-id]');
+      if (!over || over === item || over.parentElement !== list) return;
+      const r = over.getBoundingClientRect();
+      list.insertBefore(item, e.clientY < r.top + r.height / 2 ? over : over.nextSibling);
+    });
+    const drop = () => {
+      if (!item) return;
+      item.classList.remove('dragging');
+      const now = order(list);
+      if (now !== before) {
+        const f = document.createElement('form');
+        f.method = 'post'; f.action = list.dataset.orderUrl;
+        for (const [k, v] of [['ids', now], ['next', list.dataset.next]]) {
+          const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.append(i);
+        }
+        document.body.append(f);
+        sessionStorage.setItem('wd-scroll', location.pathname + '|' + scrollY);
+        f.submit();
+      }
+      item = list = null;
+    };
+    document.addEventListener('pointerup', drop);
+    document.addEventListener('pointercancel', drop);
+  })();
+  // Milestone list, "＋ add after" and milestone reminder boxes close on a click elsewhere or Esc.
+  const FOLD = 'details.ms[open], details.ms-ins[open], details.ms-rem[open]';
+  document.addEventListener('click', e => {
+    document.querySelectorAll(FOLD).forEach(d => { if (!d.contains(e.target)) d.open = false; });
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') document.querySelectorAll(FOLD).forEach(d => d.open = false);
+  });
+  // "＋ add after" box: cursor straight into it
+  document.addEventListener('toggle', e => {
+    if (e.target.classList?.contains('ms-ins') && e.target.open) e.target.querySelector('input[name=text]')?.focus();
+  }, true);
   // Opening "+ update" puts the cursor straight in the box.
   document.addEventListener('toggle', e => {
     if (e.target.classList?.contains('add-update') && e.target.open) e.target.querySelector('input[name=text]')?.focus();

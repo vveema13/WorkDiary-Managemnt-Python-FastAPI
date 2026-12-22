@@ -687,3 +687,59 @@ ol.ms-editor details.ms-rem, ol.ms-editor .ms-tools { margin-top: 4px; }
 .merge-box { margin: -4px 0 8px; }
 .merge-box[open] > summary { margin-bottom: 8px; }
 .merge-box .btn.primary { align-self: flex-start; }
+
+/* ---------- milestone ordering ---------- */
+.ms-handle { cursor: grab; color: var(--faint); font-size: .95rem; padding: 0 3px; user-select: none; touch-action: none; }
+.ms-handle:hover { color: var(--text); }
+.ms-mv { display: inline-flex; }
+.ms-mv .icon, .ms-ins > summary.icon { height: 24px; min-width: 24px; padding: 0 4px; }
+.ms-mv .icon[disabled] { opacity: .25; cursor: default; }
+.ms-rowtools { flex: none; display: inline-flex; align-items: center; gap: 1px; margin-left: 4px; opacity: 0; transition: opacity .12s; }
+ol.ms-list li:hover .ms-rowtools, ol.ms-list li:focus-within .ms-rowtools { opacity: 1; }
+@media (hover: none) { .ms-rowtools { opacity: .7; } }
+details.ms-ins { position: relative; display: inline-block; }
+details.ms-ins > summary { list-style: none; } details.ms-ins > summary::-webkit-details-marker { display: none; }
+details.ms-ins[open] > summary { color: var(--accent); background: var(--accent-soft); }
+.ms-insf { position: absolute; right: 0; top: calc(100% + 4px); z-index: 25; display: flex; gap: 6px; width: 320px; padding: 8px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--pop-shadow); }
+.ms-insf input[name=text] { flex: 1; min-width: 0; }
+ol.ms-sortable li.dragging { opacity: .45; background: var(--accent-soft); }
+ol.ms-sortable li.drop-hint { box-shadow: inset 0 2px 0 var(--accent); }
+.ms-help { margin: 0 0 8px; }
+.ms-add select { width: 100%; }
+@media (max-width: 520px) { .ms-insf { width: min(300px, calc(100vw - 40px)); } }
+/* checklist rows wrap instead of squeezing the name; tools go to the right / next line */
+ol.ms-list li { flex-wrap: wrap; row-gap: 2px; }
+ol.ms-list li .ms-t { flex: 1 1 140px; }
+ol.ms-list li .ms-rowtools { margin-left: auto; }
+@media (max-width: 520px) {
+  .ms-row { flex-wrap: wrap; }
+  .ms-row > details.ms { flex: 1 1 100%; }
+  ol.ms-list li .ms-d { flex: 1 1 100%; padding-left: 52px; white-space: normal; }
+  ol.ms-list li .ms-rowtools { order: 5; }
+}
+
+/* ---------- status button ---------- */
+details.status-pop { display: inline-block; }
+.status-btn { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 3px; border: 1px solid transparent; }
+.status-btn::-webkit-details-marker { display: none; }
+.status-btn .caret { font-size: .6rem; opacity: .7; }
+.status-btn:hover, details[open] > .status-btn { border-color: currentColor; }
+.st-todo { background: var(--hover); color: var(--muted); }
+.status-pop .pop { left: 0; right: auto; width: 270px; }
+.status-menu .mi { display: grid; grid-template-columns: 20px 1fr; column-gap: 6px; align-items: baseline; }
+.status-menu .mi .mi-sub { grid-column: 2; margin-top: 0; }
+.status-menu .mi.cur { background: var(--accent-soft); color: var(--text); cursor: default; }
+.mi-ic { text-align: center; color: var(--muted); }
+.mi-now { font-size: .7rem; color: var(--accent); font-weight: 600; margin-left: 4px; }
+.mi-note { margin: 4px 8px 4px; font-size: .74rem; color: var(--muted); }
+/* ---------- reminder with a note ---------- */
+.remind-pop { width: 320px; }
+.remind-form { display: flex; flex-direction: column; gap: 8px; }
+.remind-form .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.remind-form .inline-row { display: flex; gap: 6px; }
+.remind-form .inline-row input { flex: 1; }
+.remind-form .clear-rem { align-self: flex-start; }
+.remind-line { margin-top: 5px; font-size: .84rem; color: var(--text); padding: 3px 8px; border-radius: 6px;
+  background: var(--accent-soft); display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.remind-line b { color: var(--accent); font-weight: 600; }

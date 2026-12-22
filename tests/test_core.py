@@ -732,3 +732,40 @@ def test_merge_tasks_moves_everything(conn):
     assert [m["title"] for m in ms.for_task(conn, a)] == ["Bot development", "SIP trunking"]
     with pytest.raises(ValueError):
         tasks.merge_tasks(conn, a, a)
+
+
+def test_milestone_insert_after_and_reorder(conn):
+    from workdiary import milestones as ms
+    tid = tasks.add_task(conn, "Ubona")
+    a, b, c3 = ms.add(conn, tid, "Bot Development -> Testing -> Go-Live")
+    ms.add(conn, tid, "SIP Trunking", after=a)                          # right after #1
+    ms.add(conn, tid, "UAT Signoff", after=b)                           # right after Testing
+    ms.add(conn, tid, "Kick-off", after=0)                              # at the start
+    assert [m["title"] for m in ms.for_task(conn, tid)] == [
+        "Kick-off", "Bot Development", "SIP Trunking", "Testing", "UAT Signoff", "Go-Live"]
+    ids = [m["id"] for m in ms.for_task(conn, tid)]
+    ms.reorder(conn, tid, ids[1:] + ids[:1])                            # drag Kick-off to the end
+    assert ms.for_task(conn, tid)[-1]["title"] == "Kick-off"
+    assert [m["position"] for m in ms.for_task(conn, tid)] == [1, 2, 3, 4, 5, 6]
+    with pytest.raises(ValueError):
+        ms.reorder(conn, tid, ids[:3])                                  # incomplete list refused
+    other = tasks.add_task(conn, "Other")
+    with pytest.raises(ValueError):
+        ms.add(conn, other, "X", after=a)                               # milestone of another task
+
+
+def test_reminder_note_is_what_you_get_notified_about(conn, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notify, "send", lambda msg, settings=None, channels=None: sent.append(msg) or {"macos": None})
+    tid = tasks.add_task(conn, "Ubona BOT")
+    noon = datetime.combine(TODAY, datetime.min.time()).replace(hour=12)
+    tasks.set_reminder(conn, tid, "11:00", now=noon.replace(hour=9), note="Send UAT report to Radhe")
+    conn.commit()
+    assert scheduler.run_task_reminders(noon) == 1
+    assert sent[0].title == "⏰ Send UAT report to Radhe" and "Ubona BOT" in sent[0].summary
+    # same time again with a new note re-arms it
+    tasks.set_reminder(conn, tid, f"{TODAY.isoformat()} 11:00", note="Chase Ops"); conn.commit()
+    assert scheduler.run_task_reminders(noon) == 1 and sent[-1].title == "⏰ Chase Ops"
+    tasks.set_reminder(conn, tid, "none"); conn.commit()
+    t = tasks.get_task(conn, tid)
+    assert t["remind_at"] is None and t["remind_note"] is None

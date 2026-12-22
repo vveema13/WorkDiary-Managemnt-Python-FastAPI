@@ -291,7 +291,7 @@ def _require(c, task_id: int) -> dict:
 
 
 EDITABLE = ("title", "description", "priority", "status", "source", "tags",
-            "plan_date", "due_date", "remind_at", "pinned", "next_step")
+            "plan_date", "due_date", "remind_at", "remind_note", "pinned", "next_step")
 
 
 def update_task(c: sqlite3.Connection, task_id: int, **fields) -> None:
@@ -307,6 +307,8 @@ def update_task(c: sqlite3.Connection, task_id: int, **fields) -> None:
             v = None
         if k == "next_step" and v is None:
             v = ""
+        if k == "remind_note":
+            v = (v or "")[:300] or None
         if k == "title" and not v:
             raise ValueError("Task title is empty")
         if k == "priority" and v not in PRIORITIES:
@@ -359,10 +361,18 @@ def set_pinned(c: sqlite3.Connection, task_id: int, pinned: bool) -> None:
     update_task(c, task_id, pinned=pinned)
 
 
-def set_reminder(c: sqlite3.Connection, task_id: int, when: str, now: datetime | None = None) -> str | None:
-    """Set (or clear, with 'none') a task's reminder. Returns the stored 'YYYY-MM-DD HH:MM' or None."""
+def set_reminder(c: sqlite3.Connection, task_id: int, when: str, now: datetime | None = None,
+                 note: str | None = None) -> str | None:
+    """Set (or clear, with 'none') a task's reminder, optionally with a note saying what to do at that time
+    (e.g. "Send the UAT report to Radhe"). Returns the stored 'YYYY-MM-DD HH:MM' or None."""
     at = parse_remind(when, now)
-    update_task(c, task_id, remind_at=at or "")
+    if at:
+        fields = {"remind_at": at} if note is None else {"remind_at": at, "remind_note": note}
+        if note is not None and _require(c, task_id)["remind_at"] == at:
+            c.execute("UPDATE tasks SET reminded_at = NULL WHERE id = ?", (task_id,))   # same time, new note: re-arm
+        update_task(c, task_id, **fields)
+    else:
+        update_task(c, task_id, remind_at="", remind_note="")
     return at
 
 

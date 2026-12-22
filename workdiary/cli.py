@@ -312,11 +312,12 @@ def unpin(ids: IdsArg):
 
 @app.command()
 def remind(task_id: int,
-           when: Annotated[list[str], typer.Argument(help="30m | 2h | 16:30 | 4pm | tomorrow 10am | fri 9:30 | none")]):
-    """Set (or clear with 'none') a reminder on a task."""
+           when: Annotated[list[str], typer.Argument(help="30m | 2h | 16:30 | 4pm | tomorrow 10am | fri 9:30 | none")],
+           note: Annotated[Optional[str], typer.Option("--note", "-n", help="What to do at that time")] = None):
+    """Set (or clear with 'none') a reminder:  wd remind 2 4pm -n 'Send UAT report to Radhe'"""
     try:
         with get_db() as c:
-            at = tasks.set_reminder(c, task_id, " ".join(when))
+            at = tasks.set_reminder(c, task_id, " ".join(when), note=note)
     except (LookupError, ValueError) as e:
         _fail(str(e))
     _ok(f"⏰ #{task_id} reminder set for {at}" if at else f"#{task_id} reminder cleared")
