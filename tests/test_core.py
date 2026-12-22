@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from workdiary import db, digest, notify, scheduler, tasks
+from workdiary import auth, db, digest, notify, scheduler, tasks
 
 TODAY = date.today()
 YESTERDAY = (TODAY - timedelta(days=1)).isoformat()
@@ -204,9 +204,9 @@ def test_due_alerts_once_per_task_per_day(conn, monkeypatch):
 
 def test_catch_up_runs_missed_morning(monkeypatch, conn):
     ran = []
-    monkeypatch.setattr(scheduler, "run_morning", lambda: ran.append("m"))
-    monkeypatch.setattr(scheduler, "run_due_alerts", lambda: ran.append("d"))
-    monkeypatch.setattr(scheduler, "run_eod", lambda: ran.append("e"))
+    monkeypatch.setattr(scheduler, "run_morning", lambda **k: ran.append("m"))
+    monkeypatch.setattr(scheduler, "run_due_alerts", lambda **k: ran.append("d"))
+    monkeypatch.setattr(scheduler, "run_eod", lambda **k: ran.append("e"))
     monday = date(2026, 12, 21)
     scheduler.catch_up(datetime.combine(monday, datetime.min.time()).replace(hour=10))
     assert ran == ["m"]          # 09:00 passed 1h ago; 11:00 due-alert not yet
@@ -356,14 +356,19 @@ def test_migration_from_first_release_keeps_everything(tmp_path, monkeypatch):
     old.execute("INSERT INTO tasks(title, status, plan_date, original_date, created_at, updated_at) "
                 "VALUES ('legacy', 'in_progress', '2026-12-01', '2026-12-01', '2026-12-01 09:00:00', '2026-12-01 09:00:00')")
     old.execute("INSERT INTO task_events(task_id, at, kind, to_date) VALUES (1, '2026-12-01 09:00:00', 'created', '2026-12-01')")
+    old.execute("CREATE TABLE day_entries (date TEXT PRIMARY KEY, notes TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)")
+    old.execute("INSERT INTO day_entries VALUES ('2026-12-01', 'old diary note', '2026-12-01 18:00:00')")
     old.commit(); old.close()
     monkeypatch.setattr(config, "DB_PATH", path)
     db.init_db()
     db.init_db()  # idempotent
-    with db.get_db() as c:
+    with db.get_db() as c:                                       # first admin takes over the old diary
+        assert auth.create_first_admin(c, "me@example.com", "Me", "password-1") == 1
+    with db.get_db(1) as c:
         t = tasks.get_task(c, 1)
         assert t["title"] == "legacy" and t["status"] == "in_progress" and t["pinned"] == 0 and t["next_step"] == ""
         assert len(tasks.task_events(c, 1)) == 1
+        assert tasks.get_notes(c, "2026-12-01") == "old diary note"      # notes survive the per-user rebuild
         tasks.add_confirmation(c, 1, "IVR mapping", blocking=True)   # new CHECK accepts 'waiting'
         assert tasks.get_task(c, 1)["status"] == "waiting"
     assert list((tmp_path / "backups").glob("premigration-*.db"))
@@ -395,7 +400,9 @@ def test_migration_from_waiting_columns_unblocks_tasks(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", path)
     db.init_db()
     db.init_db()
-    with db.get_db() as c:
+    with db.get_db() as c:                                       # first admin takes over the old diary
+        assert auth.create_first_admin(c, "me@example.com", "Me", "password-1") == 1
+    with db.get_db(1) as c:
         cols = {r["name"] for r in c.execute("PRAGMA table_info(tasks)")}
         assert "waiting_reason" not in cols and "next_step" in cols
         t = tasks.get_task(c, 1)

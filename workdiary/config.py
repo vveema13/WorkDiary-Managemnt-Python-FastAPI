@@ -14,3 +14,7 @@ BACKUP_DIR = DATA_DIR / "backups"
 HOST = os.getenv("WORKDIARY_HOST", "127.0.0.1")
 PORT = int(os.getenv("WORKDIARY_PORT", "8765"))
 BASE_URL = os.getenv("WORKDIARY_URL", f"http://localhost:{PORT}")
+
+# Session cookies get the Secure flag when the app is served over HTTPS (set WORKDIARY_URL=https://…),
+# or force it with WORKDIARY_SECURE_COOKIES=1.
+SECURE_COOKIES = os.getenv("WORKDIARY_SECURE_COOKIES", "") == "1" or BASE_URL.startswith("https://")

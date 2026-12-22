@@ -11,6 +11,7 @@ import re
 import sqlite3
 from datetime import date
 
+from .db import mine
 from .tasks import _note, _require, now_str, rows, today
 
 _SPLIT = re.compile(r"\s*(?:->|→|=>|\n|\r)\s*")
@@ -27,14 +28,14 @@ def parse_titles(text: str) -> list[str]:
 
 
 def _get(c: sqlite3.Connection, mid: int) -> dict:
-    r = c.execute("SELECT * FROM milestones WHERE id = ?", (mid,)).fetchone()
+    r = c.execute(f"SELECT * FROM milestones WHERE id = ? AND task_id IN (SELECT id FROM tasks WHERE {mine(c)})", (mid,)).fetchone()
     if not r:
         raise LookupError(f"Milestone {mid} not found")
     return dict(r)
 
 
 def for_task(c: sqlite3.Connection, task_id: int) -> list[dict]:
-    return rows(c, "SELECT * FROM milestones WHERE task_id = ? ORDER BY position, id", (task_id,))
+    return rows(c, f"SELECT * FROM milestones WHERE task_id = ? AND task_id IN (SELECT id FROM tasks WHERE {mine(c)}) ORDER BY position, id", (task_id,))
 
 
 def _renumber(c: sqlite3.Connection, task_id: int) -> None:
@@ -83,6 +84,8 @@ def add(c: sqlite3.Connection, task_id: int, text: str, target_date: str | None 
 
 def copy_from(c: sqlite3.Connection, task_id: int, from_task: int) -> list[int]:
     """Reuse another task's milestone titles (targets/done dates are not copied)."""
+    _require(c, task_id)
+    _require(c, from_task)
     src = for_task(c, from_task)
     if not src:
         raise ValueError(f"Task #{from_task} has no milestones to copy")
@@ -213,7 +216,7 @@ def due(c: sqlite3.Connection, day: date | None = None) -> list[dict]:
     """Not-done milestones whose target date is today or past, on tasks that are still open."""
     d = (day or today()).isoformat()
     return rows(c, "SELECT m.*, t.title AS task_title, t.priority FROM milestones m JOIN tasks t ON t.id = m.task_id "
-                   "WHERE m.done_at IS NULL AND m.target_date IS NOT NULL AND m.target_date <= ? "
+                   f"WHERE {mine(c, 't')} AND m.done_at IS NULL AND m.target_date IS NOT NULL AND m.target_date <= ? "
                    "AND t.status IN ('pending', 'in_progress', 'waiting') ORDER BY m.target_date, t.id", (d,))
 
 
@@ -223,7 +226,7 @@ def alerts(c: sqlite3.Connection, day: date | None = None) -> list[dict]:
     day = day or today()
     out = []
     for m in rows(c, "SELECT m.*, t.title AS task_title, t.priority FROM milestones m JOIN tasks t ON t.id = m.task_id "
-                     "WHERE m.done_at IS NULL AND m.target_date IS NOT NULL "
+                     f"WHERE {mine(c, 't')} AND m.done_at IS NULL AND m.target_date IS NOT NULL "
                      "AND t.status IN ('pending', 'in_progress', 'waiting') ORDER BY m.target_date, t.id"):
         left = (date.fromisoformat(m["target_date"]) - day).days
         if left <= m["warn_days"]:
@@ -235,7 +238,7 @@ def alerts(c: sqlite3.Connection, day: date | None = None) -> list[dict]:
 def due_reminders(c: sqlite3.Connection, now: str) -> list[dict]:
     """One-off milestone reminders whose time has come (not done, open task, not sent yet)."""
     return rows(c, "SELECT m.*, t.title AS task_title, t.priority FROM milestones m JOIN tasks t ON t.id = m.task_id "
-                   "WHERE m.remind_at IS NOT NULL AND m.reminded_at IS NULL AND m.remind_at <= ? "
+                   f"WHERE {mine(c, 't')} AND m.remind_at IS NOT NULL AND m.reminded_at IS NULL AND m.remind_at <= ? "
                    "AND m.done_at IS NULL AND t.status IN ('pending', 'in_progress', 'waiting')", (now,))
 
 
@@ -250,4 +253,4 @@ def left_text(days_left: int) -> str:
 def sources(c: sqlite3.Connection, exclude: int | None = None) -> list[dict]:
     """Tasks whose milestones can be copied (for the 'copy from' picker)."""
     return rows(c, "SELECT t.id, t.title, COUNT(m.id) AS n FROM tasks t JOIN milestones m ON m.task_id = t.id "
-                   "WHERE t.id != ? GROUP BY t.id ORDER BY MAX(m.id) DESC LIMIT 50", (exclude or 0,))
+                   f"WHERE {mine(c, 't')} AND t.id != ? GROUP BY t.id ORDER BY MAX(m.id) DESC LIMIT 50", (exclude or 0,))

@@ -5,14 +5,16 @@ from fastapi.testclient import TestClient
 from workdiary import db, tasks
 from workdiary.web import app
 
+from conftest import signed_in
+
 
 def test_pages_render_and_capture_flow():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         r = client.post("/capture", data={"text": "Write report !high #docs due:fri", "source": "planned"},
                         follow_redirects=False)
         assert r.status_code == 303 and "Added" in r.headers["location"]
 
-        with db.get_db() as c:
+        with db.get_db(1) as c:
             tasks.add_task(c, "Old thing", plan_date=(date.today() - timedelta(days=2)).isoformat())
 
         home = client.get("/")
@@ -34,27 +36,27 @@ def test_pages_render_and_capture_flow():
 
 
 def test_open_redirect_blocked():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         r = client.post("/notes", data={"day": date.today().isoformat(), "notes": "x",
                                         "next": "//evil.example"}, follow_redirects=False)
         assert r.headers["location"].startswith("/?")
 
 
 def test_settings_validation():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         r = client.post("/settings", data={"morning_time": "9am", "eod_time": "18:00", "due_alert_time": "11:00",
                                            "plan_cutoff": "11:00", "workdays": ["mon"]}, follow_redirects=False)
         assert "Invalid" in client.get(r.headers["location"]).text
         r = client.post("/settings", data={"morning_time": "08:45", "eod_time": "18:00", "due_alert_time": "11:00",
                                            "plan_cutoff": "11:00", "workdays": ["mon", "fri"],
                                            "notify_teams": "1"}, follow_redirects=False)
-        with db.get_db() as c:
+        with db.get_db(1) as c:
             s = db.get_settings(c)
         assert s["morning_time"] == "08:45" and s["workdays"] == "mon,fri" and s["notify_teams"] == "1"
 
 
 def test_update_flow_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "Ongoing thing", "source": "planned"})
         r = client.post("/task/1/update", data={"text": "Halfway there", "next": "/"}, follow_redirects=False)
         assert r.status_code == 303
@@ -71,7 +73,7 @@ def test_update_flow_web():
 
 
 def test_pin_remind_and_updates_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "Ongoing epic", "source": "planned"})
         client.post("/task/1/pin", data={"pinned": "1", "next": "/"})
         home = client.get("/").text
@@ -83,7 +85,7 @@ def test_pin_remind_and_updates_web():
         r = client.post("/task/1/remind", data={"when": "garbage", "next": "/"}, follow_redirects=False)
         assert "understand" in client.get(r.headers["location"]).text
         client.post("/task/1/remind", data={"when": "2026-12-31T09:15", "next": "/"})
-        with db.get_db() as c:
+        with db.get_db(1) as c:
             assert tasks.get_task(c, 1)["remind_at"] == "2026-12-31 09:15"
 
         for i in range(5):
@@ -98,7 +100,7 @@ def test_pin_remind_and_updates_web():
 
 
 def test_pinned_old_task_is_in_todays_plan_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "Old pinned on:yesterday !pin", "source": "planned"})
         client.post("/capture", data={"text": "Old unpinned on:yesterday", "source": "planned"})
         home = client.get("/").text
@@ -108,7 +110,7 @@ def test_pinned_old_task_is_in_todays_plan_web():
 
 
 def test_toast_is_dismissible_and_out_of_flow():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         r = client.post("/capture", data={"text": "Hello", "source": "planned"})   # follows redirect with ?msg=
         assert 'id="toast"' in r.text and 'class="toast-x"' in r.text and "history.replaceState" in r.text
         css = client.get("/static/style.css").text
@@ -117,7 +119,7 @@ def test_toast_is_dismissible_and_out_of_flow():
 
 
 def test_waiting_flow_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "UBONA TO OZ :: SIP trunking !high", "source": "planned"})
         client.post("/task/1/status", data={"status": "in_progress", "next": "/"})
         r = client.post("/task/1/confirmations", data={"what": "Which IVR selection goes to the BOT",
@@ -168,7 +170,7 @@ def test_waiting_flow_web():
 
 
 def test_attachments_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "SIP trunking", "source": "planned"})
         # update with a file (text optional)
         r = client.post("/task/1/update", data={"text": "", "next": "/"},
@@ -192,7 +194,7 @@ def test_attachments_web():
         assert r.status_code == 200 and r.content == b"%PDF-1.4 test" and r.headers["content-type"] == "application/pdf"
         assert r.headers["content-disposition"].startswith("inline")
         client.post("/task/1/attachments", data={"next": "/"}, files=[("files", ("evil.html", b"<script>", "text/html"))])
-        with db.get_db() as c:
+        with db.get_db(1) as c:
             evil = c.execute("SELECT id FROM attachments WHERE filename = 'evil.html'").fetchone()[0]
         r = client.get(f"/attachment/{evil}")
         assert r.headers["content-type"] == "application/octet-stream" and r.headers["content-disposition"].startswith("attachment")
@@ -204,7 +206,7 @@ def test_attachments_web():
 
 
 def test_remove_wrong_confirmation_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "Task A", "source": "planned"})
         client.post("/task/1/confirmations", data={"what": "Wrong thing", "blocking": "1", "next": "/"})
         home = client.get("/").text
@@ -217,7 +219,7 @@ def test_remove_wrong_confirmation_web():
 
 
 def test_pin_update_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "Task A", "source": "planned"})
         client.post("/task/1/update", data={"text": "Important: vendor contact is Radhe", "next": "/"})
         for i in range(4):
@@ -233,7 +235,7 @@ def test_pin_update_web():
 
 
 def test_documents_in_one_place():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         r = client.post("/capture", data={"text": "SIP trunking #ubona", "source": "planned", "next": "/"},
                         files=[("files", ("kickoff.pdf", b"%PDF", "application/pdf"))], follow_redirects=False)
         assert "file" in r.headers["location"]                                   # attached at creation
@@ -267,7 +269,7 @@ def test_documents_in_one_place():
 
 
 def test_milestones_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "Ubona BOT", "source": "planned"})
         r = client.post("/task/1/milestones", data={"text": "Bot development -> SIP trunking -> Testing", "next": "/"},
                         follow_redirects=False)
@@ -297,7 +299,7 @@ def test_milestones_web():
 
 
 def test_milestone_order_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "Ubona", "source": "planned"})
         client.post("/task/1/milestones", data={"text": "A -> C", "next": "/"})
         home = client.get("/").text
@@ -314,7 +316,7 @@ def test_milestone_order_web():
 
 
 def test_status_button_and_reminder_note_web():
-    with TestClient(app) as client:
+    with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "Ubona BOT", "source": "planned"})
         home = client.get("/").text
         assert 'class="pill status-btn st-todo"' in home and "Not started yet" in home

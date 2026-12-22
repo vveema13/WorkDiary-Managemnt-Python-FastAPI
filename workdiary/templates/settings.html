@@ -10,14 +10,24 @@
   <section class="sec">
     <div class="sec-head"><h2>Notification channels</h2></div>
     <div class="sec-body">
-      {% for ch, label in [('email', '📧 Email'), ('teams', '💬 Microsoft Teams'), ('macos', '🔔 macOS notification')] %}
+      {% set chans = [('email', '📧 Email'), ('teams', '💬 Microsoft Teams')] + ([('macos', '🔔 macOS notification')] if me.role == 'admin' else []) %}
+      {% for ch, label in chans %}
       <div class="chan">
         <label class="check"><input type="checkbox" name="notify_{{ ch }}" value="1" {{ 'checked' if s['notify_' + ch] == '1' }}> {{ label }}</label>
         <span class="muted small chan-status">{{ status[ch] }}</span>
         <button class="btn small" formaction="/settings/test" name="channel" value="{{ ch }}" formnovalidate>Send test</button>
       </div>
       {% endfor %}
-      <p class="muted small">Addresses, passwords and webhook URLs live in <code>.env</code>. Restart the app after editing it.</p>
+      <div class="grid chan-targets">
+        <label>Email to <input type="text" name="email_to" value="{{ s.email_to }}" placeholder="{{ s._account_email }}" autocomplete="email">
+          <span class="hint-text">blank = your sign-in email; separate several with commas</span></label>
+        <label>Teams webhook link <input type="url" name="teams_webhook" value="" autocomplete="off"
+               placeholder="{{ '•••••• saved. Paste a new link to replace it' if s.teams_webhook else 'https://…' }}">
+          <span class="hint-text">Teams › chat or channel › ⋯ › Workflows › “Post to a chat when a webhook request is received”</span>
+          {% if s.teams_webhook %}<label class="check small"><input type="checkbox" name="clear_teams" value="1"> Remove the saved link</label>{% endif %}</label>
+      </div>
+      {% if not smtp_ok %}<p class="muted small">Email isn't set up on this server yet; the admin adds the mail server to <code>.env</code>.</p>{% endif %}
+      {% if me.role == 'admin' %}<p class="muted small">macOS pop-ups appear on the machine running the app, so only admins see this option.</p>{% endif %}
     </div>
   </section>
 

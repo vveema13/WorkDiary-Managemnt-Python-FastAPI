@@ -12,6 +12,7 @@ from . import config
 TASKS_DDL = """
 CREATE TABLE IF NOT EXISTS tasks (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id       INTEGER REFERENCES users(id),       -- owner; every query is scoped to the signed-in user
   title         TEXT NOT NULL,
   description   TEXT NOT NULL DEFAULT '',
   priority      TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('high','medium','low')),
@@ -36,7 +37,49 @@ CREATE TABLE IF NOT EXISTS tasks (
 # status 'waiting' = the task is BLOCKED until an open blocking confirmation is resolved.
 # A task that just has something pending confirmation keeps its normal status (see `confirmations`).
 
-SCHEMA = TASKS_DDL + """
+DAY_ENTRIES_DDL = """
+CREATE TABLE IF NOT EXISTS day_entries (
+  user_id    INTEGER REFERENCES users(id),
+  date       TEXT NOT NULL,
+  notes      TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, date)
+);
+"""
+
+USERS_DDL = """
+-- People. Registration creates a 'pending' user; an admin approves it ('active').
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name          TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'user'    CHECK (role IN ('admin','user')),
+  status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','rejected','disabled')),
+  created_at    TEXT NOT NULL,
+  decided_at    TEXT,                 -- approved / rejected / disabled at
+  decided_by    INTEGER REFERENCES users(id),
+  last_login_at TEXT
+);
+-- Signed-in browsers. Only a hash of the cookie token is stored.
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+-- Each person's own preferences (schedule, channels, where to send).
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key     TEXT NOT NULL,
+  value   TEXT NOT NULL,
+  PRIMARY KEY (user_id, key)
+);
+"""
+
+SCHEMA = USERS_DDL + TASKS_DDL + DAY_ENTRIES_DDL + """
+CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, plan_date);
 CREATE INDEX IF NOT EXISTS idx_tasks_plan ON tasks(plan_date, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_due  ON tasks(due_date, status);
 
@@ -110,16 +153,11 @@ CREATE TABLE IF NOT EXISTS attachments (
 );
 CREATE INDEX IF NOT EXISTS idx_att_task ON attachments(task_id);
 
--- Free-text diary per day.
-CREATE TABLE IF NOT EXISTS day_entries (
-  date       TEXT PRIMARY KEY,
-  notes      TEXT NOT NULL DEFAULT '',
-  updated_at TEXT NOT NULL
-);
 
 -- Every notification attempt; ok=1 rows also de-duplicate (never send the same digest twice).
 CREATE TABLE IF NOT EXISTS reminder_log (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id  INTEGER,                -- whose notification
   kind     TEXT NOT NULL,          -- morning|eod|due|task|test
   ref      TEXT NOT NULL,          -- e.g. '2026-12-18' or '12:2026-12-18'
   sent_at  TEXT NOT NULL,
@@ -129,6 +167,7 @@ CREATE TABLE IF NOT EXISTS reminder_log (
 );
 CREATE INDEX IF NOT EXISTS idx_rlog ON reminder_log(kind, ref, ok);
 
+-- Pre-multi-user preferences; copied to the first admin's user_settings when they claim the data.
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -149,10 +188,17 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "updates_shown": "3",
     # A waiting item with no movement for this many days is flagged "stale".
     "waiting_stale_days": "14",
+    # Where this person's notifications go (email: blank = their sign-in email).
+    "email_to": "",
+    "teams_webhook": "",
 }
+# A new user starts with nothing switched on; macOS pop-ups only make sense on the machine running the app.
+NEW_USER_SETTINGS = {"notify_email": "0", "notify_teams": "0", "notify_macos": "0"}
 
 # Columns added after the first release: (table, column, DDL). Applied to existing databases on startup.
 MIGRATIONS = [
+    ("tasks", "user_id", "ALTER TABLE tasks ADD COLUMN user_id INTEGER REFERENCES users(id)"),
+    ("reminder_log", "user_id", "ALTER TABLE reminder_log ADD COLUMN user_id INTEGER"),
     ("tasks", "pinned", "ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
     ("tasks", "remind_note", "ALTER TABLE tasks ADD COLUMN remind_note TEXT"),
     ("task_updates", "pinned", "ALTER TABLE task_updates ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
@@ -163,9 +209,29 @@ MIGRATIONS = [
 ]
 
 
-def connect() -> sqlite3.Connection:
+class Conn(sqlite3.Connection):
+    """A connection that knows whose diary it is working on (uid). See uid()."""
+    uid: int | None = None
+
+
+def uid(c: sqlite3.Connection) -> int:
+    """The signed-in user for this connection. Fails closed: no user, no data."""
+    u = getattr(c, "uid", None)
+    if not u:
+        raise PermissionError("No signed-in user for this request")
+    return int(u)
+
+
+def mine(c: sqlite3.Connection, alias: str = "") -> str:
+    """SQL condition limiting `tasks` (or another table with user_id) to the signed-in user.
+    The id is an int from the server side, never user input, so inlining it is safe."""
+    return f"{alias + '.' if alias else ''}user_id = {uid(c)}"
+
+
+def connect(uid: int | None = None) -> sqlite3.Connection:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(config.DB_PATH, timeout=10, check_same_thread=False)
+    conn = sqlite3.connect(config.DB_PATH, timeout=10, check_same_thread=False, factory=Conn)
+    conn.uid = uid
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -173,8 +239,9 @@ def connect() -> sqlite3.Connection:
 
 
 @contextmanager
-def get_db() -> Iterator[sqlite3.Connection]:
-    conn = connect()
+def get_db(uid: int | None = None) -> Iterator[sqlite3.Connection]:
+    """uid = the user whose data this connection may touch (None: users/sessions/admin work only)."""
+    conn = connect(uid)
     try:
         yield conn
         conn.commit()
@@ -274,9 +341,43 @@ def _migrate_waiting_columns() -> None:
                 c.execute(f"ALTER TABLE tasks DROP COLUMN {col}")
 
 
+def _rebuild_day_entries() -> None:
+    """Pre-multi-user day_entries were keyed by date alone; now (user_id, date). Rows keep user_id NULL until
+    the first admin claims them. Same all-or-nothing rebuild as _rebuild_tasks."""
+    with get_db() as c:
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(day_entries)")}
+    if not cols or "user_id" in cols:
+        return
+    _backup_before_migration()
+    conn = connect()
+    conn.isolation_level = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DROP TABLE IF EXISTS day_entries_new")
+            conn.execute(DAY_ENTRIES_DDL.replace("CREATE TABLE IF NOT EXISTS day_entries", "CREATE TABLE day_entries_new"))
+            conn.execute("INSERT INTO day_entries_new(user_id, date, notes, updated_at) "
+                         "SELECT NULL, date, notes, updated_at FROM day_entries")
+            n_old = conn.execute("SELECT COUNT(*) FROM day_entries").fetchone()[0]
+            n_new = conn.execute("SELECT COUNT(*) FROM day_entries_new").fetchone()[0]
+            if n_old != n_new:
+                raise RuntimeError(f"Migration copied {n_new} of {n_old} diary notes")
+            conn.execute("DROP TABLE day_entries")
+            conn.execute("ALTER TABLE day_entries_new RENAME TO day_entries")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+
+
 def init_db() -> None:
+    with get_db() as c:
+        c.executescript(USERS_DDL)          # referenced by the tables rebuilt / altered below
     if _tasks_needs_rebuild():
         _rebuild_tasks()
+    _rebuild_day_entries()
     with get_db() as c:
         # add any later columns (to tables that already exist) before the schema's indexes reference them
         for table, column, ddl in MIGRATIONS:
@@ -291,17 +392,23 @@ def init_db() -> None:
 
 
 def get_settings(c: sqlite3.Connection) -> dict[str, str]:
+    """The signed-in user's settings over the defaults."""
     s = dict(DEFAULT_SETTINGS)
-    s.update({r["key"]: r["value"] for r in c.execute("SELECT key, value FROM settings")})
+    s.update({r["key"]: r["value"] for r in c.execute("SELECT key, value FROM user_settings WHERE user_id = ?",
+                                                      (uid(c),))})
+    me = c.execute("SELECT email, role FROM users WHERE id = ?", (uid(c),)).fetchone()
+    s["_account_email"], s["_role"] = (me["email"], me["role"]) if me else ("", "user")
     return s
 
 
 def set_settings(c: sqlite3.Connection, values: dict[str, str]) -> None:
+    values = {k: v for k, v in values.items() if not k.startswith("_")}
     unknown = set(values) - set(DEFAULT_SETTINGS)
     if unknown:
         raise ValueError(f"Unknown setting(s): {', '.join(sorted(unknown))}")
+    u = uid(c)
     c.executemany(
-        "INSERT INTO settings(key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        values.items(),
+        "INSERT INTO user_settings(user_id, key, value) VALUES (?, ?, ?) "
+        "ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
+        [(u, k, v) for k, v in values.items()],
     )

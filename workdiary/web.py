@@ -4,19 +4,22 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import milestones, attachments, db, digest, export, notify, scheduler as jobs, tasks
-from .db import get_db, get_settings, set_settings
+from . import auth, config, milestones, attachments, db, digest, export, notify, scheduler as jobs, tasks
+from .db import get_settings, set_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 HERE = Path(__file__).parent
@@ -98,6 +101,108 @@ app = FastAPI(title="Work Diary", lifespan=lifespan, docs_url=None, redoc_url=No
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 
+# --------------------------------------------------------------------------- sign-in gate
+#
+# Every request passes AuthGate. It finds the signed-in user from the session cookie and puts them in a
+# context variable; get_db() below opens a connection scoped to that user, so every query in tasks.py etc.
+# only sees their own diary. No user → no data (db.uid() raises).
+
+COOKIE = "wd_session"
+_current: ContextVar[dict | None] = ContextVar("wd_user", default=None)
+PUBLIC = ("/login", "/register", "/static/")
+
+
+def get_db():
+    """A connection for the signed-in user's own data."""
+    u = _current.get()
+    return db.get_db(u["id"] if u else None)
+
+
+def current_user() -> dict:
+    u = _current.get()
+    if not u:
+        raise HTTPException(401, "Sign in first")
+    return u
+
+
+def require_admin() -> dict:
+    u = current_user()
+    if u["role"] != "admin":
+        raise HTTPException(403, "Only an admin can do that")
+    return u
+
+
+def _is_local(client_host: str | None) -> bool:
+    return client_host in ("127.0.0.1", "::1", "localhost")
+
+
+def _same_origin(request: Request) -> bool:
+    """Blocks form posts from other websites (CSRF). Browsers send Origin / Sec-Fetch-Site on POSTs."""
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        return False
+    origin = request.headers.get("origin")
+    if not origin or origin == "null":
+        return origin != "null"
+    return urlsplit(origin).netloc == request.headers.get("host", "")
+
+
+def _lookup(token: str | None) -> tuple[bool, dict | None]:
+    with db.get_db() as c:
+        if not auth.count_users(c):
+            return False, None
+        return True, auth.session_user(c, token)
+
+
+SECURITY_HEADERS = [(b"x-frame-options", b"DENY"), (b"referrer-policy", b"same-origin"),
+                    (b"x-content-type-options", b"nosniff")]
+
+
+class AuthGate:
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.inner(scope, receive, send)
+        request = Request(scope)
+        path = scope["path"]
+
+        async def send_secure(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                have = {k.lower() for k, _ in headers}
+                message["headers"] = headers + [(k, v) for k, v in SECURITY_HEADERS if k not in have]
+            await send(message)
+
+        if path.startswith("/static/"):
+            return await self.inner(scope, receive, send)
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not _same_origin(request):
+            return await PlainTextResponse("Blocked: this form was sent from another website.", 403)(
+                scope, receive, send_secure)
+        have_users, user = await run_in_threadpool(_lookup, request.cookies.get(COOKIE))
+        target = None
+        if not have_users:
+            target = None if path == "/setup" else "/setup"
+        elif path == "/setup":
+            target = "/login"
+        elif user is None and not path.startswith(PUBLIC):
+            nxt = path + ("?" + scope["query_string"].decode() if scope.get("query_string") else "")
+            target = "/login" + ("?" + urlencode({"next": nxt}) if request.method == "GET" and path != "/" else "")
+        elif user is not None and path in ("/login", "/register") and request.method == "GET":
+            target = "/"
+        if target:
+            return await RedirectResponse(target, status_code=303)(scope, receive, send_secure)
+        scope.setdefault("state", {})["user"] = user
+        token = _current.set(user)
+        try:
+            await self.inner(scope, receive, send_secure)
+        finally:
+            _current.reset(token)
+
+
+app.add_middleware(AuthGate)
+
+
 # --------------------------------------------------------------------------- helpers
 
 def _iso(s: str | None) -> date | None:
@@ -125,19 +230,25 @@ def _here(request: Request) -> str:
 _LIVE = "t.status IN ('pending','in_progress','waiting')"
 
 
-def _render(request: Request, name: str, **ctx):
+def _render(request: Request, template: str, **ctx):
+    me = _current.get()
+    if not me:
+        return templates.TemplateResponse(request, template, {"msg": request.query_params.get("msg"), "me": None, **ctx})
     with get_db() as c:  # header badge + autocomplete for the "waiting on" field, on every page
         t = tasks.today().isoformat()
         nav = {
             "nav_waiting": c.execute(f"SELECT COUNT(*) FROM confirmations cf JOIN tasks t ON t.id = cf.task_id "
-                                     f"WHERE cf.status = 'open' AND {_LIVE}").fetchone()[0],
+                                     f"WHERE cf.status = 'open' AND {db.mine(c, 't')} AND {_LIVE}").fetchone()[0],
             "nav_followups": c.execute(f"SELECT COUNT(*) FROM confirmations cf JOIN tasks t ON t.id = cf.task_id "
-                                       f"WHERE cf.status = 'open' AND {_LIVE} AND cf.follow_up_date <= ?",
+                                       f"WHERE cf.status = 'open' AND {db.mine(c, 't')} AND {_LIVE} "
+                                       f"AND cf.follow_up_date <= ?",
                                        (t,)).fetchone()[0],
             "wait_on_opts": tasks.waiting_on_options(c),
+            "me": me,
+            "nav_pending_users": auth.pending_count(c) if me["role"] == "admin" else 0,
         }
     return templates.TemplateResponse(
-        request, name, {"msg": request.query_params.get("msg"), "here": _here(request), **nav, **ctx})
+        request, template, {"msg": request.query_params.get("msg"), "here": _here(request), **nav, **ctx})
 
 
 # --------------------------------------------------------------------------- day / capture
@@ -459,7 +570,7 @@ def documents_page(request: Request, q: str = "", kind: str = ""):
     """Every attached document, grouped by task."""
     with get_db() as c:
         files = attachments.library(c, q, kind)
-        total = c.execute("SELECT COUNT(*) FROM attachments").fetchone()[0]
+        total = c.execute(f"SELECT COUNT(*) FROM attachments WHERE task_id IN (SELECT id FROM tasks WHERE {db.mine(c)})").fetchone()[0]
     groups: dict[int, dict] = {}
     for a in files:
         g = groups.setdefault(a["task_id"], {"id": a["task_id"], "title": a["task_title"],
@@ -475,7 +586,7 @@ def waiting_page(request: Request):
     with get_db() as c:
         items = tasks.open_confirmations(c)
         recent = tasks.rows(c, "SELECT cf.*, t.title FROM confirmations cf JOIN tasks t ON t.id = cf.task_id "
-                               "WHERE cf.status = 'confirmed' ORDER BY cf.resolved_at DESC LIMIT 15")
+                               f"WHERE {db.mine(c, 't')} AND cf.status = 'confirmed' ORDER BY cf.resolved_at DESC LIMIT 15")
     groups: dict[str, list[dict]] = {}
     for x in items:
         groups.setdefault(x["waiting_on"] or "Not specified", []).append(x)
@@ -502,7 +613,7 @@ def task_edit(request: Request, task_id: int, next: str = "/"):
         attachments.attach_files(c, [t])
         milestones.attach(c, [t])
         ms_sources = milestones.sources(c, task_id)
-        merge_opts = tasks.rows(c, "SELECT id, title FROM tasks WHERE id != ? AND status IN ('pending','in_progress','waiting') "
+        merge_opts = tasks.rows(c, f"SELECT id, title FROM tasks WHERE {db.mine(c)} AND id != ? AND status IN ('pending','in_progress','waiting') "
                                    "ORDER BY plan_date DESC, id DESC LIMIT 100", (task_id,))
     return _render(request, "edit.html", t=t, events=events, updates=updates, confs=confs, next=next,
                    ms_sources=ms_sources, merge_opts=merge_opts)
@@ -577,8 +688,9 @@ def review_page(request: Request, period: str = "week", start: str | None = None
 def settings_page(request: Request):
     with get_db() as c:
         s = get_settings(c)
-        recent = tasks.rows(c, "SELECT * FROM reminder_log ORDER BY id DESC LIMIT 15")
-    return _render(request, "settings.html", s=s, weekdays=WEEKDAYS, status=notify.channel_status(),
+        recent = tasks.rows(c, "SELECT * FROM reminder_log WHERE user_id = ? ORDER BY id DESC LIMIT 15", (db.uid(c),))
+    return _render(request, "settings.html", s=s, weekdays=WEEKDAYS, status=notify.channel_status(s),
+                   smtp_ok=notify.smtp_configured(),
                    runs=jobs.next_runs(request.app.state.scheduler), recent=recent,
                    scheduler_on=request.app.state.scheduler is not None)
 
@@ -594,7 +706,10 @@ def settings_save(request: Request,
                   workdays: Annotated[list[str], Form()] = [],
                   notify_email: Annotated[str, Form()] = "",
                   notify_teams: Annotated[str, Form()] = "",
-                  notify_macos: Annotated[str, Form()] = ""):
+                  notify_macos: Annotated[str, Form()] = "",
+                  email_to: Annotated[str, Form()] = "",
+                  teams_webhook: Annotated[str, Form()] = "",
+                  clear_teams: Annotated[str, Form()] = ""):
     times = {"morning_time": morning_time, "eod_time": eod_time,
              "due_alert_time": due_alert_time, "plan_cutoff": plan_cutoff}
     bad = [k for k, v in times.items() if not TIME_RE.match(v)]
@@ -603,22 +718,36 @@ def settings_save(request: Request,
     days = [d for d in WEEKDAYS if d in workdays]
     if not days:
         return _redirect("/settings", "⚠️ Pick at least one workday")
+    email_to = email_to.strip()
+    for addr in filter(None, (a.strip() for a in email_to.replace(";", ",").split(","))):
+        try:
+            auth._clean_email(addr)
+        except ValueError:
+            return _redirect("/settings", f"⚠️ '{addr}' is not a valid email address")
+    hook = teams_webhook.strip()
+    if hook and not hook.startswith("https://"):
+        return _redirect("/settings", "⚠️ The Teams webhook link must start with https://")
+    values = {**times, "workdays": ",".join(days), "updates_shown": str(updates_shown),
+              "waiting_stale_days": str(waiting_stale_days), "email_to": email_to,
+              "notify_email": "1" if notify_email else "0",
+              "notify_teams": "1" if notify_teams else "0",
+              "notify_macos": "1" if notify_macos and current_user()["role"] == "admin" else "0"}
+    if hook:                      # blank = keep the saved link (it is never sent back to the page)
+        values["teams_webhook"] = hook
+    if clear_teams:
+        values["teams_webhook"] = ""
     with get_db() as c:
-        set_settings(c, {**times, "workdays": ",".join(days), "updates_shown": str(updates_shown),
-                         "waiting_stale_days": str(waiting_stale_days),
-                         "notify_email": "1" if notify_email else "0",
-                         "notify_teams": "1" if notify_teams else "0",
-                         "notify_macos": "1" if notify_macos else "0"})
-    if request.app.state.scheduler:
-        jobs.apply_schedule(request.app.state.scheduler)
-    return _redirect("/settings", "Settings saved — schedule updated")
+        set_settings(c, values)
+    return _redirect("/settings", "Settings saved")
 
 
 @app.post("/settings/test")
 def settings_test(channel: Annotated[str, Form()]):
     if channel not in notify.CHANNELS:
         raise HTTPException(400, "Unknown channel")
-    res = notify.send(digest.test_message(), channels=[channel])
+    with get_db() as c:
+        settings = get_settings(c)
+    res = notify.send(digest.test_message(), settings, channels=[channel])
     with get_db() as c:
         jobs.log_send(c, "test", channel, res)
     err = res[channel]
@@ -630,7 +759,7 @@ def send_now(kind: Annotated[str, Form()], next: Annotated[str, Form()] = "/sett
     fn = {"morning": jobs.run_morning, "eod": jobs.run_eod, "due": jobs.run_due_alerts}.get(kind)
     if not fn:
         raise HTTPException(400, "Unknown digest")
-    res = fn(force=True)
+    res = fn(force=True, user=current_user()["id"])
     if res is None:
         return _redirect(next, "Nothing to send")
     if not res:
@@ -674,5 +803,181 @@ def export_download(fmt: str, start: str | None = None, end: str | None = None):
 
 @app.post("/backup")
 def backup():
+    require_admin()   # the backup is the whole database: everyone's diary
     path = export.backup_db()
     return FileResponse(path, filename=path.name, media_type="application/octet-stream")
+
+
+# --------------------------------------------------------------------------- accounts: sign in, register, setup
+
+def _client(request: Request) -> str:
+    """The caller's address. Through a reverse proxy everyone looks local, so a forwarded request never is."""
+    if request.headers.get("x-forwarded-for") or request.headers.get("forwarded"):
+        return "proxied:" + (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return request.client.host if request.client else ""
+
+
+def _signed_in(next_url: str, user_id: int, msg: str | None = None) -> RedirectResponse:
+    with db.get_db() as c:
+        token = auth.new_session(c, user_id)
+    r = _redirect(next_url or "/", msg)
+    r.set_cookie(COOKIE, token, max_age=auth.SESSION_DAYS * 86400, httponly=True, samesite="lax",
+                 secure=config.SECURE_COOKIES, path="/")
+    return r
+
+
+def _in_background(fn, *args) -> None:
+    """Notifications about accounts must never slow down or break the page."""
+    def run():
+        try:
+            fn(*args)
+        except Exception:
+            logging.getLogger("workdiary.web").exception("account notification failed")
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _tell_admins_about(name: str, email: str) -> None:
+    msg = digest.Message(kind="account", title=f"👤 New registration: {name}",
+                         summary=f"{name} ({email}) asked for a Work Diary account. Approve or reject it in Users.",
+                         sections=[digest.Section("Waiting for approval", [f"{name} · {email}"])],
+                         link=config.BASE_URL.rstrip("/") + "/admin/users")
+    with db.get_db() as c:
+        admin_ids = [a["id"] for a in auth.admins(c)]
+    for a in admin_ids:
+        with db.get_db(a) as c:
+            settings = get_settings(c)
+        notify.send(msg, settings, channels=[ch for ch in notify.enabled_channels(settings)])
+
+
+def _tell_user_approved(name: str, email: str) -> None:
+    if not notify.smtp_configured():
+        return
+    msg = digest.Message(kind="account", title="✅ Your Work Diary account is approved",
+                         summary=f"Hi {name}, you can sign in now with {email}.", link=config.BASE_URL)
+    notify.send(msg, {"_account_email": email}, channels=["email"])
+
+
+@app.get("/login")
+def login_page(request: Request, next: str = "/"):
+    return _render(request, "auth.html", mode="login", next=next)
+
+
+@app.post("/login")
+def login(request: Request, email: Annotated[str, Form()] = "", password: Annotated[str, Form()] = "",
+          next: Annotated[str, Form()] = "/"):
+    try:
+        with db.get_db() as c:
+            u = auth.authenticate(c, email, password, _client(request))
+    except ValueError as e:
+        return _render(request, "auth.html", mode="login", next=next, email=email, error=str(e))
+    return _signed_in(next, u["id"])
+
+
+@app.get("/register")
+def register_page(request: Request):
+    return _render(request, "auth.html", mode="register")
+
+
+@app.post("/register")
+def register(request: Request, name: Annotated[str, Form()] = "", email: Annotated[str, Form()] = "",
+             password: Annotated[str, Form()] = "", confirm: Annotated[str, Form()] = ""):
+    try:
+        with db.get_db() as c:
+            auth.create_user(c, email, name, password, confirm=confirm)
+    except ValueError as e:
+        return _render(request, "auth.html", mode="register", name=name, email=email, error=str(e))
+    _in_background(_tell_admins_about, name.strip(), email.strip().lower())
+    return _render(request, "auth.html", mode="registered", name=name.strip())
+
+
+@app.get("/setup")
+def setup_page(request: Request):
+    return _render(request, "auth.html", mode="setup", local=_is_local(_client(request)))
+
+
+@app.post("/setup")
+def setup(request: Request, name: Annotated[str, Form()] = "", email: Annotated[str, Form()] = "",
+          password: Annotated[str, Form()] = "", confirm: Annotated[str, Form()] = ""):
+    if not _is_local(_client(request)):
+        raise HTTPException(403, "The first admin can only be created on the server itself (or: wd admin create)")
+    try:
+        with db.get_db() as c:
+            uid = auth.create_first_admin(c, email, name, password, confirm)
+    except ValueError as e:
+        return _render(request, "auth.html", mode="setup", local=True, name=name, email=email, error=str(e))
+    return _signed_in("/", uid, "Welcome! You're the admin, and your existing diary is in your account.")
+
+
+@app.post("/logout")
+def logout(request: Request):
+    with db.get_db() as c:
+        auth.end_session(c, request.cookies.get(COOKIE))
+    r = RedirectResponse("/login", status_code=303)
+    r.delete_cookie(COOKIE, path="/")
+    return r
+
+
+@app.get("/account")
+def account_page(request: Request):
+    return _render(request, "account.html")
+
+
+@app.post("/account/name")
+def account_name(name: Annotated[str, Form()] = ""):
+    me = current_user()
+    try:
+        with db.get_db() as c:
+            auth.rename(c, me["id"], name)
+    except ValueError as e:
+        return _redirect("/account", f"⚠️ {e}")
+    return _redirect("/account", "Name saved")
+
+
+@app.post("/account/password")
+def account_password(request: Request, current: Annotated[str, Form()] = "", new: Annotated[str, Form()] = "",
+                     confirm: Annotated[str, Form()] = ""):
+    me = current_user()
+    try:
+        with db.get_db() as c:
+            auth.change_own_password(c, me["id"], current, new, confirm, request.cookies.get(COOKIE))
+    except ValueError as e:
+        return _redirect("/account", f"⚠️ {e}")
+    return _redirect("/account", "Password changed. You've been signed out on other devices.")
+
+
+# --------------------------------------------------------------------------- admin: users
+
+@app.get("/admin/users")
+def users_page(request: Request):
+    require_admin()
+    with db.get_db() as c:
+        people = auth.list_users(c)
+    return _render(request, "users.html", people=people)
+
+
+@app.post("/admin/users/{user_id}/{action}")
+def users_action(user_id: int, action: str, new_password: Annotated[str, Form()] = ""):
+    me = require_admin()
+    acts = {
+        "approve": (lambda c: auth.approve(c, user_id, me["id"]), "approved"),
+        "reject": (lambda c: auth.reject(c, user_id, me["id"]), "rejected"),
+        "disable": (lambda c: auth.disable(c, user_id, me["id"]), "disabled; they're signed out"),
+        "enable": (lambda c: auth.approve(c, user_id, me["id"]), "enabled"),
+        "delete": (lambda c: auth.delete_registration(c, user_id, me["id"]), "registration deleted"),
+        "make-admin": (lambda c: auth.set_role(c, user_id, "admin", me["id"]), "is now an admin"),
+        "remove-admin": (lambda c: auth.set_role(c, user_id, "user", me["id"]), "is no longer an admin"),
+        "password": (lambda c: auth.set_password(c, user_id, new_password), "has a new password; they're signed out"),
+    }
+    if action not in acts:
+        raise HTTPException(404)
+    fn, done = acts[action]
+    try:
+        with db.get_db() as c:
+            u = fn(c) or auth.get_user(c, user_id)
+    except LookupError:
+        raise HTTPException(404, "User not found")
+    except ValueError as e:
+        return _redirect("/admin/users", f"⚠️ {e}")
+    if action == "approve":
+        _in_background(_tell_user_approved, u["name"], u["email"])
+    return _redirect("/admin/users", f"{u['name']} {done}")

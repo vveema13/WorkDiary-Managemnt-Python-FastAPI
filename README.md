@@ -83,7 +83,9 @@ The old "Incoming Webhook" connectors are being retired. Use **Workflows**:
 1. In Teams, open the channel (or a chat) → **⋯** → **Workflows**.
 2. Pick **"Post to a channel when a webhook request is received"** (or *"Send webhook alerts to a chat"*).
 3. Name it, choose the team/channel, then **Add workflow** → copy the URL.
-4. Put it in `.env` as `TEAMS_WEBHOOK_URL=...`, restart, and tick **Teams** in Settings → **Send test**.
+4. Paste the URL in **Settings › Teams webhook link**, tick **Teams**, Save, then **Send test**.
+   Each person adds their own link. (`TEAMS_WEBHOOK_URL` in `.env` is only copied into the first admin's settings
+   when an old single-user diary is upgraded.)
 
 Messages arrive as Adaptive Cards (title, summary, one section per group).
 
@@ -95,8 +97,9 @@ SMTP_PORT=587
 SMTP_USER=you@company.com
 SMTP_PASSWORD=...
 EMAIL_FROM=you@company.com
-EMAIL_TO=you@company.com
 ```
+The mail server is shared by everyone on the server. Each person's notifications go to the email they sign in with,
+or to the address they put in **Settings › Email to**.
 ⚠️ Many tenants **turn off SMTP AUTH**, and Microsoft is retiring basic-auth SMTP for Exchange Online. If **Send test**
 fails with `535 5.7.139` / `5.7.3 Authentication unsuccessful`, ask IT to enable *Authenticated SMTP* for your mailbox,
 or use option 2.
@@ -163,9 +166,40 @@ launchctl kickstart -k gui/$(id -u)/local.workdiary   # restart after editing .e
 tail -f ~/Library/Logs/workdiary.log
 ```
 
+### Accounts (multi-user)
+- **First run:** with no accounts, the app opens **Set up Work Diary**. The first account is the **super admin**. Every
+  task, update, note and setting from before multi-user moves into it. For safety this page only works on the
+  server itself (http://localhost:…); otherwise run `wd admin create`.
+- **Others register** at **Create an account** on the sign-in page. The account is *pending*. Admins get a notification
+  on their channels and a red badge on their name. **Your name › Users** → **Approve** / **Reject**. If the server can
+  send email, the person is emailed when approved.
+- **Private diaries:** everyone sees only their own tasks, updates, documents, milestones, notes, search, history and
+  exports. Admins manage accounts; they cannot open another person's diary.
+- **Users page (admins):** approve or reject, **Disable** (signs them out; the diary is kept), **Enable**,
+  **Make admin** / **Remove admin**, and **Set password** for someone who forgot theirs. There's always at least one
+  admin, and you can't disable or demote yourself.
+- **Your name › Account:** change your name or password (this signs out your other devices) and sign out.
+- **Settings** are per person: times, workdays, channels, **Email to** and **Teams webhook link**. macOS pop-ups are
+  for admins only, because they appear on the machine running the app.
+- **CLI:** works on the first admin's diary, or on `WD_USER=someone@company.com wd …`. Account commands:
+  `wd admin create | users | approve EMAIL | reject EMAIL | disable EMAIL | make-admin EMAIL | password EMAIL`.
+- **Security:** scrypt password hashes; sessions are random tokens in an HttpOnly, SameSite=Lax cookie, and only a
+  hash is stored. Forms sent from other websites are refused. After 8 wrong passwords in 15 minutes, sign-in
+  waits. Every query is limited to the signed-in user, and a query without a user fails instead of returning data.
+
+### Running it on a server (later)
+1. Copy the project and the `data/` folder (or start empty), then run `./scripts/setup.sh`.
+2. In `.env`: `WORKDIARY_HOST=127.0.0.1`, `WORKDIARY_URL=https://diary.yourcompany.com` (links in messages, and the
+   Secure cookie flag), plus the SMTP settings.
+3. Put it behind HTTPS (nginx / Caddy / IIS) that forwards to `127.0.0.1:8765` and keeps the `Host` header
+   (nginx: `proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
+4. If the database has no accounts yet, create the admin **before** opening it up: `wd admin create`.
+5. Run it as a service (`wd serve`, or systemd running `.venv/bin/wd serve`). The nightly backup holds everyone's
+   data; copy `data/backups/` off the server.
+
 ### Configure
 - **Channels and times:** use the web **Settings** page, which applies right away. From the CLI: `wd settings`, `wd settings set eod_time 18:30`.
-- **Secrets:** edit `.env`, then restart.
+- **Server secrets** (mail server, URL): edit `.env`, then restart. Each person's Teams link and email address are in their Settings.
 - **Test:** use **Send test** in Settings, or `wd test-notify teams`.
 
 ### Quick-capture syntax (web box and `wd add`)

@@ -104,10 +104,22 @@ def _post_json(url: str, payload: dict) -> None:
         raise RuntimeError(f"HTTP {ex.code}: {ex.read()[:300].decode(errors='replace')}") from ex
 
 
-def send_email(msg: Message) -> None:
-    to = [a.strip() for a in os.getenv("EMAIL_TO", "").split(",") if a.strip()]
+def email_recipients(settings: dict) -> list[str]:
+    """This person's address(es): their own 'email_to' setting, else the email they sign in with."""
+    raw = settings.get("email_to") or settings.get("_account_email") or ""
+    return [a.strip() for a in raw.replace(";", ",").split(",") if a.strip()]
+
+
+def smtp_configured() -> bool:
+    if os.getenv("EMAIL_TRANSPORT", "smtp").lower() == "webhook":
+        return bool(os.getenv("EMAIL_WEBHOOK_URL"))
+    return bool(os.getenv("SMTP_HOST", "smtp.office365.com") and os.getenv("SMTP_USER"))
+
+
+def send_email(msg: Message, settings: dict) -> None:
+    to = email_recipients(settings)
     if not to:
-        raise RuntimeError("EMAIL_TO is not set in .env")
+        raise RuntimeError("No email address to send to (Settings › Email to)")
     subject = f"[Work Diary] {msg.title}"
 
     if os.getenv("EMAIL_TRANSPORT", "smtp").lower() == "webhook":
@@ -139,14 +151,18 @@ def send_email(msg: Message) -> None:
             s.send_message(em)
 
 
-def send_teams(msg: Message) -> None:
-    url = os.getenv("TEAMS_WEBHOOK_URL", "")
+def send_teams(msg: Message, settings: dict) -> None:
+    url = (settings.get("teams_webhook") or "").strip()
     if not url:
-        raise RuntimeError("TEAMS_WEBHOOK_URL is not set in .env")
+        raise RuntimeError("No Teams webhook set (Settings › Teams)")
+    if not url.startswith("https://"):
+        raise RuntimeError("The Teams webhook must be an https:// link")
     _post_json(url, to_teams_payload(msg))
 
 
-def send_macos(msg: Message) -> None:
+def send_macos(msg: Message, settings: dict) -> None:
+    if settings.get("_role") != "admin":
+        raise RuntimeError("Desktop pop-ups are only for the admin (they appear on the machine running the app)")
     if sys.platform != "darwin":
         raise RuntimeError("macOS notifications only work on a Mac")
     # Text goes in as argv, so quotes in task titles can't break the AppleScript.
@@ -165,19 +181,19 @@ def enabled_channels(settings: dict) -> list[str]:
     return [ch for ch in CHANNELS if settings.get(f"notify_{ch}") == "1"]
 
 
-def channel_status() -> dict[str, str]:
-    """What is configured in .env (for the Settings page). Never returns secrets."""
+def channel_status(settings: dict) -> dict[str, str]:
+    """What each channel will do for this person (for the Settings page). Never returns secrets."""
+    to = email_recipients(settings)
     transport = os.getenv("EMAIL_TRANSPORT", "smtp").lower()
-    if transport == "webhook":
-        email_ok = bool(os.getenv("EMAIL_WEBHOOK_URL") and os.getenv("EMAIL_TO"))
-        email = f"webhook → {os.getenv('EMAIL_TO', '?')}" if email_ok else "webhook: EMAIL_WEBHOOK_URL / EMAIL_TO missing"
+    if not smtp_configured():
+        email = "not available: the mail server isn't set up on this server (.env)"
     else:
-        email_ok = bool(os.getenv("EMAIL_TO") and os.getenv("SMTP_HOST", "smtp.office365.com"))
-        email = (f"SMTP {os.getenv('SMTP_HOST', 'smtp.office365.com')}:{os.getenv('SMTP_PORT', '587')} "
-                 f"→ {os.getenv('EMAIL_TO')}") if email_ok else "EMAIL_TO missing in .env"
+        via = "mail webhook" if transport == "webhook" else f"SMTP {os.getenv('SMTP_HOST', 'smtp.office365.com')}"
+        email = f"to {', '.join(to)} via {via}" if to else "no address"
+    hook = (settings.get("teams_webhook") or "").strip()
     return {
         "email": email,
-        "teams": "webhook URL set" if os.getenv("TEAMS_WEBHOOK_URL") else "TEAMS_WEBHOOK_URL missing in .env",
+        "teams": "webhook link saved" if hook else "add your Teams webhook link below",
         "macos": "available" if sys.platform == "darwin" else "not a Mac",
     }
 
@@ -188,7 +204,7 @@ def send(msg: Message, settings: dict | None = None, channels: list[str] | None 
     results: dict[str, str | None] = {}
     for ch in chans:
         try:
-            CHANNELS[ch](msg)
+            CHANNELS[ch](msg, settings or {})
             results[ch] = None
             log.info("sent %s via %s", msg.kind, ch)
         except Exception as ex:  # one broken channel must not block the others

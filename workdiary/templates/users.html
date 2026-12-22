@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Users · Work Diary{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Users</h1>
+  <p class="muted">Approve new registrations and manage accounts. Each person's diary is private; admins can't open it.</p>
+</div>
+{% set pending = people | selectattr('status', 'equalto', 'pending') | list %}
+<section class="sec">
+  <div class="sec-head"><h2>Waiting for approval <span class="count">{{ pending | length }}</span></h2></div>
+  {% if pending %}
+  <ul class="ulist">
+    {% for u in pending %}
+    <li class="urow">
+      <div class="uwho"><b>{{ u.name }}</b> <span class="muted">{{ u.email }}</span>
+        <div class="muted small">Registered {{ u.created_at[:16] }}</div></div>
+      <div class="uact">
+        <form method="post" action="/admin/users/{{ u.id }}/approve"><button class="btn primary small">Approve</button></form>
+        <form method="post" action="/admin/users/{{ u.id }}/reject"><button class="btn small">Reject</button></form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="empty pad">No one is waiting. New sign-ups appear here{% if me.role == 'admin' %}, and you get a notification on your channels{% endif %}.</p>{% endif %}
+</section>
+
+<section class="sec">
+  <div class="sec-head"><h2>Accounts</h2></div>
+  <ul class="ulist">
+    {% for u in people if u.status != 'pending' %}
+    <li class="urow {{ 'off' if u.status != 'active' }}">
+      <div class="uwho"><b>{{ u.name }}</b>{% if u.id == me.id %} <span class="you-tag">(you)</span>{% endif %}
+        <span class="muted">{{ u.email }}</span>
+        <div class="small">
+          {% if u.role == 'admin' %}<span class="pill st-progress">Admin</span>{% endif %}
+          {% if u.status == 'active' %}<span class="pill st-done">Active</span>
+          {% elif u.status == 'disabled' %}<span class="pill st-dropped">Disabled</span>
+          {% else %}<span class="pill st-dropped">Rejected</span>{% endif %}
+          <span class="muted">{{ u.task_count }} task{{ '' if u.task_count == 1 else 's' }} · last sign-in {{ (u.last_login_at or 'never')[:16] }}</span>
+        </div>
+      </div>
+      {% if u.id != me.id %}
+      <div class="uact">
+        {% if u.status == 'active' %}
+          {% if u.role == 'admin' %}
+          <form method="post" action="/admin/users/{{ u.id }}/remove-admin"><button class="btn small">Remove admin</button></form>
+          {% else %}
+          <form method="post" action="/admin/users/{{ u.id }}/make-admin" onsubmit="return confirm('Make {{ u.name }} an admin? Admins approve users and can download the full backup.')"><button class="btn small">Make admin</button></form>
+          {% endif %}
+          <details class="pop-wrap">
+            <summary class="btn small">Set password</summary>
+            <div class="pop">
+              <form method="post" action="/admin/users/{{ u.id }}/password" class="remind-form">
+                <label class="pop-title" for="np{{ u.id }}">New password for {{ u.name }}</label>
+                <input id="np{{ u.id }}" type="password" name="new_password" minlength="8" required autocomplete="new-password">
+                <span class="muted small">Tell them, and ask them to change it under Account.</span>
+                <button class="btn primary small">Set password</button>
+              </form>
+            </div>
+          </details>
+          <form method="post" action="/admin/users/{{ u.id }}/disable" onsubmit="return confirm('Disable {{ u.name }}? They are signed out and can\'t sign in. Their diary is kept.')"><button class="btn small danger">Disable</button></form>
+        {% elif u.status == 'disabled' %}
+          <form method="post" action="/admin/users/{{ u.id }}/enable"><button class="btn small">Enable</button></form>
+        {% else %}
+          <form method="post" action="/admin/users/{{ u.id }}/approve"><button class="btn small">Approve</button></form>
+          <form method="post" action="/admin/users/{{ u.id }}/delete" onsubmit="return confirm('Delete this registration?')"><button class="btn small danger">Delete</button></form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

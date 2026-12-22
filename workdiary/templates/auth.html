@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ {'login': 'Sign in', 'register': 'Create an account', 'registered': 'Registration sent', 'setup': 'Set up'}[mode] }} · Work Diary</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📓</text></svg>">
+</head>
+<body class="auth-body">
+<main class="auth">
+  <div class="auth-brand">📓 Work Diary</div>
+  <div class="auth-card">
+  {% if mode == 'login' %}
+    <h1>Sign in</h1>
+    {% if msg %}<p class="auth-note">{{ msg }}</p>{% endif %}
+    {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/login" class="auth-form">
+      <input type="hidden" name="next" value="{{ next or '/' }}">
+      <label>Email <input type="email" name="email" value="{{ email or '' }}" autocomplete="username" required autofocus></label>
+      <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+      <button class="btn primary">Sign in</button>
+    </form>
+    <p class="auth-alt">New here? <a href="/register">Create an account</a>. An admin approves it before you can sign in.</p>
+    <p class="auth-alt muted small">Forgot your password? Ask your admin to set a new one.</p>
+
+  {% elif mode == 'register' %}
+    <h1>Create an account</h1>
+    <p class="auth-lead">Your diary is private: only you see your tasks. An admin approves new accounts.</p>
+    {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/register" class="auth-form">
+      <label>Your name <input name="name" value="{{ name or '' }}" autocomplete="name" maxlength="80" required autofocus></label>
+      <label>Work email <input type="email" name="email" value="{{ email or '' }}" autocomplete="username" required></label>
+      <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" required>
+        <span class="hint-text">at least 8 characters</span></label>
+      <label>Password again <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+      <button class="btn primary">Send for approval</button>
+    </form>
+    <p class="auth-alt">Already have an account? <a href="/login">Sign in</a></p>
+
+  {% elif mode == 'registered' %}
+    <h1>Registration sent</h1>
+    <p class="auth-lead">Thanks, {{ name }}. An admin has been told about your account. Once they approve it, sign in with your email and password.</p>
+    <p><a class="btn" href="/login">Back to sign in</a></p>
+
+  {% elif mode == 'setup' %}
+    <h1>Set up Work Diary</h1>
+    {% if local %}
+    <p class="auth-lead">Create the first account. It becomes the <b>super admin</b>: it approves everyone else, and every task already in this diary moves into it.</p>
+    {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/setup" class="auth-form">
+      <label>Your name <input name="name" value="{{ name or '' }}" autocomplete="name" maxlength="80" required autofocus></label>
+      <label>Email (you sign in with this) <input type="email" name="email" value="{{ email or '' }}" autocomplete="username" required></label>
+      <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" required>
+        <span class="hint-text">at least 8 characters</span></label>
+      <label>Password again <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+      <button class="btn primary">Create admin account</button>
+    </form>
+    {% else %}
+    <p class="auth-lead">This server has no admin yet. For safety the first admin can only be created on the server itself: open this page there, or run <code>wd admin create</code>.</p>
+    {% endif %}
+  {% endif %}
+  </div>
+</main>
+</body>
+</html>

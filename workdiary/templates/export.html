@@ -28,12 +28,15 @@
   </div>
 </section>
 
+{% if me and me.role == 'admin' %}
 <section class="sec">
-  <div class="sec-head"><h2>Backup</h2></div>
+  <div class="sec-head"><h2>Backup (admin)</h2></div>
   <div class="sec-body">
     <p>A full copy of the database is saved to <code>data/backups/</code> every night at 23:30 (30 most recent kept). Attached documents are copied to <code>data/backups/attachments/</code> at the same time.</p>
     <form method="post" action="/backup"><button class="btn primary">Back up now &amp; download</button></form>
     <p class="muted small">“Back up now” downloads the database only; documents stay in <code>data/attachments/</code>. To restore: stop the app, copy a backup over <code>data/workdiary.db</code> (and <code>backups/attachments/</code> back to <code>data/attachments/</code>), start the app again.</p>
+    <p class="muted small">The backup holds every user's diary, so only admins can download it.</p>
   </div>
 </section>
+{% endif %}
 {% endblock %}

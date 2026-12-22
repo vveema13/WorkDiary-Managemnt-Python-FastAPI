@@ -24,6 +24,18 @@
   <form class="search" action="/search" method="get">
     <input type="search" name="q" placeholder="Search tasks, #tags, notes…" value="{{ q or '' }}">
   </form>
+  {% if me %}
+  <details class="pop-wrap usermenu">
+    <summary class="who" title="Signed in as {{ me.email }}"><span class="avatar" aria-hidden="true">{{ me.name[:1] | upper }}</span>
+      <span class="who-name">{{ me.name.split(' ')[0] }}</span>{% if nav_pending_users %}<span class="navcount alert" title="{{ nav_pending_users }} registration(s) waiting for approval">{{ nav_pending_users }}</span>{% endif %}</summary>
+    <div class="pop menu">
+      <div class="mi-head"><b>{{ me.name }}</b><span class="muted small">{{ me.email }}</span></div>
+      <a class="mi" href="/account">Account &amp; password</a>
+      {% if me.role == 'admin' %}<a class="mi" href="/admin/users">Users{% if nav_pending_users %} <span class="navcount alert">{{ nav_pending_users }}</span>{% endif %}<span class="mi-sub">Approve registrations, manage accounts</span></a>{% endif %}
+      <form method="post" action="/logout"><button class="mi">Sign out</button></form>
+    </div>
+  </details>
+  {% endif %}
 </header>
 {# Autocomplete for the "waiting for confirmation" form #}
 <datalist id="wait-on-opts">{% for o in wait_on_opts or [] %}<option value="{{ o }}">{% endfor %}</datalist>

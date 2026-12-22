@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Account · Work Diary{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Your account</h1>
+  <p class="muted">Signed in as {{ me.email }}{% if me.role == 'admin' %} · admin{% endif %}</p>
+</div>
+<section class="sec">
+  <div class="sec-head"><h2>Name</h2></div>
+  <div class="sec-body">
+    <form method="post" action="/account/name" class="inline-row acct-row">
+      <input name="name" value="{{ me.name }}" maxlength="80" required aria-label="Your name">
+      <button class="btn">Save name</button>
+    </form>
+  </div>
+</section>
+<section class="sec">
+  <div class="sec-head"><h2>Change password</h2></div>
+  <div class="sec-body">
+    <form method="post" action="/account/password" class="form acct-form">
+      <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
+      <label>New password <input type="password" name="new" autocomplete="new-password" minlength="8" required>
+        <span class="hint-text">at least 8 characters</span></label>
+      <label>New password again <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+      <div><button class="btn primary">Change password</button></div>
+    </form>
+    <p class="muted small">Changing it signs you out on your other devices.</p>
+  </div>
+</section>
+<section class="sec">
+  <div class="sec-head"><h2>Sign out</h2></div>
+  <div class="sec-body">
+    <form method="post" action="/logout"><button class="btn">Sign out of this browser</button></form>
+  </div>
+</section>
+{% endblock %}

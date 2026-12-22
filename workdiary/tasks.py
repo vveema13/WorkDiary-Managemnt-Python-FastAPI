@@ -9,7 +9,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from .db import get_settings
+from .db import get_settings, mine, uid
 
 PRIORITIES = ("high", "medium", "low")
 STATUSES = ("pending", "in_progress", "waiting", "done", "dropped")
@@ -268,10 +268,10 @@ def add_task(
     plan = plan_date or today().isoformat()
     ts = now_str()
     cur = c.execute(
-        """INSERT INTO tasks(title, description, priority, tags, source, plan_date, original_date,
+        """INSERT INTO tasks(user_id, title, description, priority, tags, source, plan_date, original_date,
                              due_date, remind_at, pinned, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (title, description.strip(), priority, normalize_tags(tags), source, plan, plan,
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (uid(c), title, description.strip(), priority, normalize_tags(tags), source, plan, plan,
          due_date or None, remind_at or None, int(pinned), ts, ts),
     )
     _event(c, cur.lastrowid, "created", None, plan)
@@ -279,7 +279,7 @@ def add_task(
 
 
 def get_task(c: sqlite3.Connection, task_id: int) -> dict | None:
-    r = c.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    r = c.execute(f"SELECT * FROM tasks WHERE id = ? AND {mine(c)}", (task_id,)).fetchone()
     return dict(r) if r else None
 
 
@@ -399,7 +399,8 @@ def _note(c: sqlite3.Connection, task_id: int, text: str) -> None:
 
 
 def get_confirmation(c: sqlite3.Connection, cid: int) -> dict:
-    r = c.execute("SELECT * FROM confirmations WHERE id = ?", (cid,)).fetchone()
+    r = c.execute(f"SELECT * FROM confirmations WHERE id = ? AND task_id IN (SELECT id FROM tasks WHERE {mine(c)})",
+                  (cid,)).fetchone()
     if not r:
         raise LookupError(f"Confirmation {cid} not found")
     return dict(r)
@@ -546,13 +547,13 @@ def open_confirmations(c: sqlite3.Connection, day: date | None = None) -> list[d
         stale_after = int(get_settings(c).get("waiting_stale_days", "14"))
     except ValueError:
         stale_after = 14
-    items = rows(c, """
+    items = rows(c, f"""
         SELECT cf.*, t.title, t.priority, t.status AS task_status, t.plan_date, t.pinned, t.due_date,
                (SELECT text FROM task_updates u WHERE u.task_id = t.id ORDER BY u.id DESC LIMIT 1) AS last_update,
                (SELECT at   FROM task_updates u WHERE u.task_id = t.id ORDER BY u.id DESC LIMIT 1) AS last_update_at,
                (SELECT COUNT(*) FROM task_updates u WHERE u.task_id = t.id) AS update_count
         FROM confirmations cf JOIN tasks t ON t.id = cf.task_id
-        WHERE cf.status = 'open' AND t.status IN ('pending','in_progress','waiting')""")
+        WHERE cf.status = 'open' AND {mine(c, 't')} AND t.status IN ('pending','in_progress','waiting')""")
     for x in items:
         last = max(filter(None, [x["created_at"], x["last_update_at"]]))
         x["waiting_days"] = (d - date.fromisoformat(x["created_at"][:10])).days
@@ -574,8 +575,9 @@ def waited(days: int) -> str:
 def waiting_on_options(c: sqlite3.Connection) -> list[str]:
     """Previously used 'waiting on' values, most recent first (for autocomplete)."""
     return [r[0] for r in c.execute(
-        "SELECT waiting_on FROM confirmations WHERE waiting_on != '' GROUP BY waiting_on "
-        "ORDER BY MAX(created_at) DESC LIMIT 30")]
+        f"SELECT waiting_on FROM confirmations cf JOIN tasks t ON t.id = cf.task_id "
+        f"WHERE waiting_on != '' AND {mine(c, 't')} GROUP BY waiting_on "
+        "ORDER BY MAX(cf.created_at) DESC LIMIT 30")]
 
 
 def move_task(c: sqlite3.Connection, task_id: int, new_date: str, day: date | None = None) -> None:
@@ -600,7 +602,7 @@ def roll_all(c: sqlite3.Connection, day: date | None = None) -> int:
     """Bring every open task from earlier days onto `day`. Returns how many moved."""
     d = (day or today()).isoformat()
     ids = [r["id"] for r in c.execute(
-        f"SELECT id FROM tasks WHERE {OPEN_SQL} AND plan_date < ? AND pinned = 0", (d,))]
+        f"SELECT id FROM tasks WHERE {mine(c)} AND {OPEN_SQL} AND plan_date < ? AND pinned = 0", (d,))]
     for i in ids:
         move_task(c, i, d, day)
     return len(ids)
@@ -687,11 +689,13 @@ def add_update(c: sqlite3.Connection, task_id: int, text: str) -> int:
 
 def get_updates(c: sqlite3.Connection, task_id: int) -> list[dict]:
     """All updates for a task, newest first."""
-    return rows(c, "SELECT * FROM task_updates WHERE task_id = ? ORDER BY id DESC", (task_id,))
+    return rows(c, f"SELECT * FROM task_updates WHERE task_id = ? AND task_id IN (SELECT id FROM tasks WHERE {mine(c)}) "
+                   "ORDER BY id DESC", (task_id,))
 
 
 def delete_update(c: sqlite3.Connection, update_id: int) -> int:
-    r = c.execute("SELECT task_id FROM task_updates WHERE id = ?", (update_id,)).fetchone()
+    r = c.execute(f"SELECT task_id FROM task_updates WHERE id = ? AND task_id IN (SELECT id FROM tasks WHERE {mine(c)})",
+                  (update_id,)).fetchone()
     if not r:
         raise LookupError(f"Update {update_id} not found")
     c.execute("DELETE FROM task_updates WHERE id = ?", (update_id,))
@@ -700,7 +704,8 @@ def delete_update(c: sqlite3.Connection, update_id: int) -> int:
 
 def pin_update(c: sqlite3.Connection, update_id: int, pinned: bool | None = None) -> int:
     """Pin (or unpin; default toggles) an update so it always shows under the task. Returns task id."""
-    r = c.execute("SELECT task_id, pinned FROM task_updates WHERE id = ?", (update_id,)).fetchone()
+    r = c.execute(f"SELECT task_id, pinned FROM task_updates WHERE id = ? "
+                  f"AND task_id IN (SELECT id FROM tasks WHERE {mine(c)})", (update_id,)).fetchone()
     if not r:
         raise LookupError(f"Update {update_id} not found")
     new = (not r["pinned"]) if pinned is None else pinned
@@ -747,16 +752,16 @@ def attach_updates(c: sqlite3.Connection, items: list[dict], shown: int | None =
 # --------------------------------------------------------------------------- diary notes
 
 def get_notes(c: sqlite3.Connection, d: str) -> str:
-    r = c.execute("SELECT notes FROM day_entries WHERE date = ?", (d,)).fetchone()
+    r = c.execute(f"SELECT notes FROM day_entries WHERE date = ? AND {mine(c)}", (d,)).fetchone()
     return r["notes"] if r else ""
 
 
 def save_notes(c: sqlite3.Connection, d: str, notes: str) -> None:
     date.fromisoformat(d)
     c.execute(
-        "INSERT INTO day_entries(date, notes, updated_at) VALUES (?,?,?) "
-        "ON CONFLICT(date) DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at",
-        (d, notes.rstrip(), now_str()),
+        "INSERT INTO day_entries(user_id, date, notes, updated_at) VALUES (?,?,?,?) "
+        "ON CONFLICT(user_id, date) DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at",
+        (uid(c), d, notes.rstrip(), now_str()),
     )
 
 
@@ -796,36 +801,37 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
     d = day.isoformat()
     v = DayView(day=day, is_today=day == t0, is_past=day < t0, notes=get_notes(c, d))
 
-    v.done = rows(c, "SELECT * FROM tasks WHERE status = 'done' AND substr(completed_at,1,10) = ? "
+    M = mine(c)
+    v.done = rows(c, f"SELECT * FROM tasks WHERE {M} AND status = 'done' AND substr(completed_at,1,10) = ? "
                      "ORDER BY completed_at", (d,))
-    v.came_up = rows(c, "SELECT * FROM tasks WHERE source = 'unplanned' AND substr(created_at,1,10) = ? "
+    v.came_up = rows(c, f"SELECT * FROM tasks WHERE {M} AND source = 'unplanned' AND substr(created_at,1,10) = ? "
                         "ORDER BY id", (d,))
 
     if v.is_today:
         # Pinned = "keep it on my day": a pinned task always sits in Today's plan (never "pending from
         # earlier"), and is also listed compactly in the side panel.
-        v.pinned = rows(c, f"SELECT * FROM tasks WHERE status IN ('pending','in_progress','waiting') AND pinned = 1 "
+        v.pinned = rows(c, f"SELECT * FROM tasks WHERE {M} AND status IN ('pending','in_progress','waiting') AND pinned = 1 "
                            f"ORDER BY {ORDER_SQL}")
         v.waiting = open_confirmations(c, day)
-        v.blocked = rows(c, f"SELECT * FROM tasks WHERE status = 'waiting' ORDER BY {ORDER_SQL}")
-        v.overdue = rows(c, f"SELECT * FROM tasks WHERE {OPEN_SQL} AND due_date < ? "
+        v.blocked = rows(c, f"SELECT * FROM tasks WHERE {M} AND status = 'waiting' ORDER BY {ORDER_SQL}")
+        v.overdue = rows(c, f"SELECT * FROM tasks WHERE {M} AND {OPEN_SQL} AND due_date < ? "
                             f"ORDER BY due_date, {ORDER_SQL}", (d,))
-        v.carried = rows(c, f"SELECT * FROM tasks WHERE {OPEN_SQL} AND pinned = 0 AND plan_date < ? "
+        v.carried = rows(c, f"SELECT * FROM tasks WHERE {M} AND {OPEN_SQL} AND pinned = 0 AND plan_date < ? "
                             f"AND (due_date IS NULL OR due_date >= ?) ORDER BY plan_date DESC, {ORDER_SQL}",
                          (d, d))
-        v.planned = rows(c, f"SELECT * FROM tasks WHERE {OPEN_SQL} "
+        v.planned = rows(c, f"SELECT * FROM tasks WHERE {M} AND {OPEN_SQL} "
                             f"AND (plan_date = ? OR pinned = 1) "
                             f"AND (due_date IS NULL OR due_date >= ?) ORDER BY pinned DESC, {ORDER_SQL}", (d, d))
         end = (day + timedelta(days=7)).isoformat()
-        v.upcoming = rows(c, f"SELECT * FROM tasks WHERE {OPEN_SQL} AND pinned = 0 AND plan_date > ? AND plan_date <= ? "
+        v.upcoming = rows(c, f"SELECT * FROM tasks WHERE {M} AND {OPEN_SQL} AND pinned = 0 AND plan_date > ? AND plan_date <= ? "
                              f"ORDER BY plan_date, {ORDER_SQL}", (d, end))
     elif not v.is_past:
-        v.planned = rows(c, f"SELECT * FROM tasks WHERE {OPEN_SQL} AND plan_date = ? ORDER BY {ORDER_SQL}", (d,))
+        v.planned = rows(c, f"SELECT * FROM tasks WHERE {M} AND {OPEN_SQL} AND plan_date = ? ORDER BY {ORDER_SQL}", (d,))
     else:
         # Historical record: what's still sitting on that day (left open, dropped, or done later)…
         v.planned = rows(
             c,
-            f"SELECT * FROM tasks WHERE plan_date = ? "
+            f"SELECT * FROM tasks WHERE {M} AND plan_date = ? "
             f"AND NOT (status = 'done' AND substr(completed_at,1,10) = ?) ORDER BY {ORDER_SQL}",
             (d, d),
         )
@@ -834,7 +840,7 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
             c,
             "SELECT t.*, e.to_date AS moved_to, MAX(e.id) AS _ev FROM task_events e "
             "JOIN tasks t ON t.id = e.task_id "
-            "WHERE e.from_date = ? AND e.kind IN ('rolled','rescheduled','unblocked') AND t.plan_date != ? "
+            f"WHERE {mine(c, 't')} AND e.from_date = ? AND e.kind IN ('rolled','rescheduled','unblocked') AND t.plan_date != ? "
             "GROUP BY t.id ORDER BY t.id",
             (d, d),
         )
@@ -851,7 +857,7 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
 
 def open_due_by(c: sqlite3.Connection, day: date) -> list[dict]:
     return attach_updates(c, rows(
-        c, f"SELECT * FROM tasks WHERE {OPEN_SQL} AND due_date <= ? ORDER BY due_date, {ORDER_SQL}",
+        c, f"SELECT * FROM tasks WHERE {mine(c)} AND {OPEN_SQL} AND due_date <= ? ORDER BY due_date, {ORDER_SQL}",
         (day.isoformat(),)))
 
 
@@ -868,44 +874,45 @@ def search(c: sqlite3.Connection, q: str, limit: int = 200) -> tuple[list[dict],
         return [], []
     if q.startswith("#") and len(q) > 1 and " " not in q:
         tag = q[1:].lower()
-        found = rows(c, "SELECT * FROM tasks WHERE ',' || tags || ',' LIKE ? "
+        found = rows(c, f"SELECT * FROM tasks WHERE {mine(c)} AND ',' || tags || ',' LIKE ? "
                         "ORDER BY plan_date DESC, id DESC LIMIT ?", (f"%,{tag},%", limit))
         return attach_updates(c, found), []
     like = _like(q)
     found = rows(
         c,
-        "SELECT * FROM tasks WHERE title LIKE :q ESCAPE '\\' OR description LIKE :q ESCAPE '\\' "
+        f"SELECT * FROM tasks WHERE {mine(c)} AND (title LIKE :q ESCAPE '\\' OR description LIKE :q ESCAPE '\\' "
         "OR tags LIKE :q ESCAPE '\\' OR next_step LIKE :q ESCAPE '\\' "
         "OR id IN (SELECT task_id FROM confirmations WHERE what LIKE :q ESCAPE '\\' "
         "          OR waiting_on LIKE :q ESCAPE '\\' OR trigger_condition LIKE :q ESCAPE '\\' "
         "          OR answer LIKE :q ESCAPE '\\') "
         "OR id IN (SELECT task_id FROM task_updates WHERE text LIKE :q ESCAPE '\\') "
-        "OR id IN (SELECT task_id FROM milestones WHERE title LIKE :q ESCAPE '\\') "
+        "OR id IN (SELECT task_id FROM milestones WHERE title LIKE :q ESCAPE '\\')) "
         "ORDER BY plan_date DESC, id DESC LIMIT :n",
         {"q": like, "n": limit},
     )
     attach_updates(c, found)
-    notes = rows(c, "SELECT date, notes FROM day_entries WHERE notes LIKE ? ESCAPE '\\' "
+    notes = rows(c, f"SELECT date, notes FROM day_entries WHERE {mine(c)} AND notes LIKE ? ESCAPE '\\' "
                     "ORDER BY date DESC LIMIT ?", (like, limit))
     return found, notes
 
 
 def history(c: sqlite3.Connection, limit: int = 90) -> list[dict]:
+    M = mine(c)
     return rows(
         c,
-        """
+        f"""
         WITH days AS (
-          SELECT plan_date AS d FROM tasks WHERE plan_date <= :t
-          UNION SELECT substr(completed_at,1,10) FROM tasks WHERE completed_at IS NOT NULL
-          UNION SELECT substr(created_at,1,10) FROM tasks
-          UNION SELECT date FROM day_entries WHERE notes != ''
+          SELECT plan_date AS d FROM tasks WHERE {M} AND plan_date <= :t
+          UNION SELECT substr(completed_at,1,10) FROM tasks WHERE {M} AND completed_at IS NOT NULL
+          UNION SELECT substr(created_at,1,10) FROM tasks WHERE {M}
+          UNION SELECT date FROM day_entries WHERE {M} AND notes != ''
         )
         SELECT d,
-          (SELECT COUNT(*) FROM tasks WHERE status='done' AND substr(completed_at,1,10)=d) AS done,
-          (SELECT COUNT(*) FROM tasks WHERE substr(created_at,1,10)=d) AS added,
-          (SELECT COUNT(*) FROM tasks WHERE source='unplanned' AND substr(created_at,1,10)=d) AS came_up,
-          (SELECT COUNT(*) FROM tasks WHERE plan_date=d AND status IN ('pending','in_progress')) AS left_open,
-          (SELECT substr(notes,1,140) FROM day_entries WHERE date=d) AS note
+          (SELECT COUNT(*) FROM tasks WHERE {M} AND status='done' AND substr(completed_at,1,10)=d) AS done,
+          (SELECT COUNT(*) FROM tasks WHERE {M} AND substr(created_at,1,10)=d) AS added,
+          (SELECT COUNT(*) FROM tasks WHERE {M} AND source='unplanned' AND substr(created_at,1,10)=d) AS came_up,
+          (SELECT COUNT(*) FROM tasks WHERE {M} AND plan_date=d AND status IN ('pending','in_progress')) AS left_open,
+          (SELECT substr(notes,1,140) FROM day_entries WHERE {M} AND date=d) AS note
         FROM days WHERE d IS NOT NULL ORDER BY d DESC LIMIT :n
         """,
         {"t": today().isoformat(), "n": limit},
@@ -923,32 +930,36 @@ def period_bounds(period: str, anchor: date) -> tuple[date, date]:
 
 def stats(c: sqlite3.Connection, start: date, end: date) -> dict:
     s, e = start.isoformat(), end.isoformat()
+    M = mine(c)
     per_day = []
     d = start
     while d <= end:
         iso = d.isoformat()
         r = c.execute(
-            """SELECT
-                 (SELECT COUNT(*) FROM tasks WHERE status='done' AND substr(completed_at,1,10)=?) AS done,
-                 (SELECT COUNT(*) FROM tasks WHERE substr(created_at,1,10)=?) AS added,
-                 (SELECT COUNT(*) FROM tasks WHERE source='unplanned' AND substr(created_at,1,10)=?) AS came_up,
-                 (SELECT COUNT(*) FROM tasks WHERE plan_date=? AND status IN ('pending','in_progress')) AS left_open
+            f"""SELECT
+                 (SELECT COUNT(*) FROM tasks WHERE {M} AND status='done' AND substr(completed_at,1,10)=?) AS done,
+                 (SELECT COUNT(*) FROM tasks WHERE {M} AND substr(created_at,1,10)=?) AS added,
+                 (SELECT COUNT(*) FROM tasks WHERE {M} AND source='unplanned' AND substr(created_at,1,10)=?) AS came_up,
+                 (SELECT COUNT(*) FROM tasks WHERE {M} AND plan_date=? AND status IN ('pending','in_progress')) AS left_open
             """, (iso, iso, iso, iso)).fetchone()
         per_day.append({"date": d, **dict(r)})
         d += timedelta(days=1)
 
-    added = rows(c, "SELECT status, source, tags FROM tasks WHERE substr(created_at,1,10) BETWEEN ? AND ?", (s, e))
-    done_rows = rows(c, "SELECT tags FROM tasks WHERE status='done' AND substr(completed_at,1,10) BETWEEN ? AND ?",
+    added = rows(c, f"SELECT status, source, tags FROM tasks WHERE {M} AND substr(created_at,1,10) BETWEEN ? AND ?", (s, e))
+    done_rows = rows(c, f"SELECT tags FROM tasks WHERE {M} AND status='done' AND substr(completed_at,1,10) BETWEEN ? AND ?",
                      (s, e))
-    dropped = c.execute("SELECT COUNT(DISTINCT task_id) FROM task_events WHERE kind='dropped' "
+    dropped = c.execute(f"SELECT COUNT(DISTINCT task_id) FROM task_events WHERE kind='dropped' "
+                        f"AND task_id IN (SELECT id FROM tasks WHERE {M}) "
                         "AND substr(at,1,10) BETWEEN ? AND ?", (s, e)).fetchone()[0]
     by_tag: dict[str, int] = {}
     for r in done_rows:
         for tag in filter(None, r["tags"].split(",")):
             by_tag[tag] = by_tag.get(tag, 0) + 1
     added_done = sum(1 for r in added if r["status"] == "done")
-    waiting_now = c.execute("SELECT COUNT(*) FROM confirmations WHERE status = 'open'").fetchone()[0]
-    confirmed = c.execute("SELECT COUNT(*) FROM confirmations WHERE status = 'confirmed' "
+    waiting_now = c.execute(f"SELECT COUNT(*) FROM confirmations WHERE status = 'open' "
+                            f"AND task_id IN (SELECT id FROM tasks WHERE {M})").fetchone()[0]
+    confirmed = c.execute(f"SELECT COUNT(*) FROM confirmations WHERE status = 'confirmed' "
+                          f"AND task_id IN (SELECT id FROM tasks WHERE {M}) "
                           "AND substr(resolved_at,1,10) BETWEEN ? AND ?", (s, e)).fetchone()[0]
     return {
         "start": start,

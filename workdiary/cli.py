@@ -1,4 +1,6 @@
-"""`wd` command-line interface. Talks to the same SQLite DB as the web UI (safe to use while it runs)."""
+"""`wd` command-line interface. Talks to the same SQLite DB as the web UI (safe to use while it runs).
+
+Commands work on one person's diary: WD_USER=<email> if set, otherwise the first admin."""
 from __future__ import annotations
 
 import os
@@ -8,8 +10,10 @@ from typing import Annotated, Optional
 
 import typer
 
-from . import config, db, digest, export, notify, tasks
-from .db import get_db, get_settings, set_settings
+import getpass
+
+from . import auth, config, db, digest, export, notify, tasks
+from .db import get_settings, set_settings
 
 app = typer.Typer(
     help="📓 Work Diary: plan your day, carry forward, quick-capture, reminders.\n\nRun `wd` alone to see today.",
@@ -18,6 +22,20 @@ app = typer.Typer(
 )
 settings_app = typer.Typer(help="Show or change settings (times, channels).")
 app.add_typer(settings_app, name="settings")
+admin_app = typer.Typer(help="Accounts: create the first admin, approve registrations, reset passwords.")
+app.add_typer(admin_app, name="admin")
+
+
+def get_db():
+    """A connection scoped to the CLI's account (WD_USER or the first admin)."""
+    db.init_db()
+    with db.get_db() as c:
+        try:
+            u = auth.owner_for_cli(c)
+        except LookupError as e:
+            typer.secho(str(e), fg="red", err=True)
+            raise typer.Exit(1)
+    return db.get_db(u["id"])
 
 _MARK = {"pending": "[ ]", "in_progress": "[~]", "waiting": "[?]", "done": "[x]", "dropped": "[-]"}
 _PRIO = {"high": ("H", "red"), "medium": ("M", "yellow"), "low": ("L", "bright_black")}
@@ -699,7 +717,7 @@ def test_notify(channel: Annotated[Optional[str], typer.Argument(help="email | t
     chans = [channel] if channel else notify.enabled_channels(s)
     if channel and channel not in notify.CHANNELS:
         _fail("channel must be email, teams or macos")
-    _print_results(notify.send(digest.test_message(), channels=chans))
+    _print_results(notify.send(digest.test_message(), s, channels=chans))
 
 
 @settings_app.callback(invoke_without_command=True)
@@ -710,9 +728,11 @@ def settings_show(ctx: typer.Context):
     with get_db() as c:
         s = get_settings(c)
     for k, v in s.items():
-        typer.echo(f"  {k:<16} {v}")
-    typer.secho("\n  .env:", dim=True)
-    for ch, st in notify.channel_status().items():
+        if k.startswith("_"):
+            continue
+        typer.echo(f"  {k:<16} {'(saved)' if k == 'teams_webhook' and v else v}")
+    typer.secho("\n  channels:", dim=True)
+    for ch, st in notify.channel_status(s).items():
         typer.secho(f"  {ch:<16} {st}", dim=True)
 
 
@@ -725,7 +745,6 @@ def settings_set(key: str, value: str):
     except ValueError as e:
         _fail(str(e))
     _ok(f"{key} = {value}")
-    typer.secho("Restart the server (or save in the web Settings page) for schedule changes to apply.", dim=True)
 
 
 # --------------------------------------------------------------------------- export / serve
@@ -791,6 +810,84 @@ def serve(host: Annotated[str, typer.Option()] = config.HOST,
         os.environ["WORKDIARY_NO_SCHEDULER"] = "1"
     typer.secho(f"📓 Work Diary on http://localhost:{port}  (data: {config.DB_PATH})", bold=True)
     uvicorn.run("workdiary.web:app", host=host, port=port, log_level="info")
+
+
+# --------------------------------------------------------------------------- accounts
+
+def _ask_password() -> str:
+    pw = getpass.getpass("Password (min 8 characters): ")
+    if pw != getpass.getpass("Password again: "):
+        _fail("The two passwords don't match")
+    return pw
+
+
+@admin_app.command("create")
+def admin_create(email: Annotated[str, typer.Option(prompt=True)],
+                 name: Annotated[str, typer.Option(prompt=True)]):
+    """Create the first (super) admin. Existing tasks, notes and settings move into this account."""
+    db.init_db()
+    try:
+        with db.get_db() as c:
+            uid = auth.create_first_admin(c, email, name, _ask_password())
+            n = c.execute("SELECT COUNT(*) FROM tasks WHERE user_id = ?", (uid,)).fetchone()[0]
+    except ValueError as e:
+        _fail(str(e))
+    _ok(f"Admin {email} created; {n} existing task(s) are now in this account. Sign in at {config.BASE_URL}")
+
+
+@admin_app.command("users")
+def admin_users():
+    """List accounts."""
+    db.init_db()
+    with db.get_db() as c:
+        for u in auth.list_users(c):
+            typer.echo(f"  #{u['id']:<3} {u['status']:<9} {u['role']:<6} {u['email']:<34} {u['name']}  "
+                       f"({u['task_count']} tasks)")
+
+
+def _admin_act(email: str, fn, done: str):
+    db.init_db()
+    try:
+        with db.get_db() as c:
+            u = auth.by_email(c, email)
+            if not u:
+                _fail(f"No account for {email}")
+            admin = auth.owner_for_cli(c)
+            fn(c, u["id"], admin["id"])
+    except (ValueError, LookupError) as e:
+        _fail(str(e))
+    _ok(f"{email} {done}")
+
+
+@admin_app.command("approve")
+def admin_approve(email: str):
+    """Approve a registration (or re-enable a disabled account)."""
+    _admin_act(email, auth.approve, "approved")
+
+
+@admin_app.command("reject")
+def admin_reject(email: str):
+    """Reject a pending registration."""
+    _admin_act(email, auth.reject, "rejected")
+
+
+@admin_app.command("disable")
+def admin_disable(email: str):
+    """Disable an account (signs it out; the diary is kept)."""
+    _admin_act(email, auth.disable, "disabled")
+
+
+@admin_app.command("make-admin")
+def admin_make(email: str):
+    """Give an active account admin rights."""
+    _admin_act(email, lambda c, u, by: auth.set_role(c, u, "admin", by), "is now an admin")
+
+
+@admin_app.command("password")
+def admin_password(email: str):
+    """Set a new password for an account (signs it out everywhere)."""
+    pw = _ask_password()
+    _admin_act(email, lambda c, u, by: auth.set_password(c, u, pw), "has a new password")
 
 
 @app.command("open")

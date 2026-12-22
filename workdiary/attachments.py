@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from . import config
+from .db import mine
 from .tasks import _require, now_str, rows
 
 MAX_BYTES = 25 * 1024 * 1024          # per file
@@ -91,7 +92,7 @@ def save_many(c: sqlite3.Connection, task_id: int, files: list[tuple[str, Binary
 
 
 def get(c: sqlite3.Connection, aid: int) -> dict:
-    r = c.execute("SELECT * FROM attachments WHERE id = ?", (aid,)).fetchone()
+    r = c.execute(f"SELECT * FROM attachments WHERE id = ? AND task_id IN (SELECT id FROM tasks WHERE {mine(c)})", (aid,)).fetchone()
     if not r:
         raise LookupError(f"Attachment {aid} not found")
     return dict(r)
@@ -126,12 +127,12 @@ LEFT JOIN confirmations cf ON cf.id = a.confirmation_id
 
 def for_task(c: sqlite3.Connection, task_id: int) -> list[dict]:
     """A task's files, newest first, with their source."""
-    return rows(c, _LISTING + "WHERE a.task_id = ? ORDER BY a.id DESC", (task_id,))
+    return rows(c, _LISTING + f"WHERE {mine(c, 't')} AND a.task_id = ? ORDER BY a.id DESC", (task_id,))
 
 
 def library(c: sqlite3.Connection, q: str = "", kind: str = "") -> list[dict]:
     """All files across tasks (newest first), optionally filtered by file name / task title and file kind."""
-    where, args = [], []
+    where, args = [mine(c, "t")], []
     if q.strip():
         where.append("(a.filename LIKE ? OR t.title LIKE ? OR COALESCE(cf.what, u.text, '') LIKE ?)")
         args += [f"%{q.strip()}%"] * 3
@@ -139,7 +140,7 @@ def library(c: sqlite3.Connection, q: str = "", kind: str = "") -> list[dict]:
     if exts:
         where.append("(" + " OR ".join("lower(a.filename) LIKE ?" for _ in exts) + ")")
         args += [f"%.{e}" for e in exts]
-    sql = _LISTING + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY a.id DESC"
+    sql = _LISTING + " WHERE " + " AND ".join(where) + " ORDER BY a.id DESC"
     return rows(c, sql, args)
 
 

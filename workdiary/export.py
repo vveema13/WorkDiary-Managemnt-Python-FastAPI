@@ -22,16 +22,20 @@ def _in_range(d: str | None, start: date | None, end: date | None) -> bool:
     return (not start or d >= start.isoformat()) and (not end or d <= end.isoformat())
 
 
+def _own(c: sqlite3.Connection) -> str:
+    return f"task_id IN (SELECT id FROM tasks WHERE {db.mine(c)})"
+
+
 def export_json(c: sqlite3.Connection) -> str:
     return json.dumps({
         "exported_at": tasks.now_str(),
-        "tasks": tasks.rows(c, "SELECT * FROM tasks ORDER BY id"),
-        "task_events": tasks.rows(c, "SELECT * FROM task_events ORDER BY id"),
-        "task_updates": tasks.rows(c, "SELECT * FROM task_updates ORDER BY id"),
-        "confirmations": tasks.rows(c, "SELECT * FROM confirmations ORDER BY id"),
-        "attachments": tasks.rows(c, "SELECT * FROM attachments ORDER BY id"),
-        "milestones": tasks.rows(c, "SELECT * FROM milestones ORDER BY task_id, position"),
-        "days": tasks.rows(c, "SELECT * FROM day_entries ORDER BY date"),
+        "tasks": tasks.rows(c, f"SELECT * FROM tasks WHERE {db.mine(c)} ORDER BY id"),
+        "task_events": tasks.rows(c, f"SELECT * FROM task_events WHERE {_own(c)} ORDER BY id"),
+        "task_updates": tasks.rows(c, f"SELECT * FROM task_updates WHERE {_own(c)} ORDER BY id"),
+        "confirmations": tasks.rows(c, f"SELECT * FROM confirmations WHERE {_own(c)} ORDER BY id"),
+        "attachments": tasks.rows(c, f"SELECT * FROM attachments WHERE {_own(c)} ORDER BY id"),
+        "milestones": tasks.rows(c, f"SELECT * FROM milestones WHERE {_own(c)} ORDER BY task_id, position"),
+        "days": tasks.rows(c, f"SELECT date, notes, updated_at FROM day_entries WHERE {db.mine(c)} ORDER BY date"),
     }, indent=2, ensure_ascii=False)
 
 
@@ -39,7 +43,7 @@ def export_csv(c: sqlite3.Connection) -> str:
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=TASK_COLUMNS, extrasaction="ignore")
     w.writeheader()
-    items = tasks.attach_confirmations(c, tasks.attach_updates(c, tasks.rows(c, "SELECT * FROM tasks ORDER BY plan_date, id")))
+    items = tasks.attach_confirmations(c, tasks.attach_updates(c, tasks.rows(c, f"SELECT * FROM tasks WHERE {db.mine(c)} ORDER BY plan_date, id")))
     for t in items:
         t["open_confirmations"] = " | ".join((cf["what"] or "confirmation") + (f" (on {cf['waiting_on']})" if cf["waiting_on"] else "")
                                              for cf in t["confirms"])
@@ -48,16 +52,16 @@ def export_csv(c: sqlite3.Connection) -> str:
 
 
 def export_markdown(c: sqlite3.Connection, start: date | None = None, end: date | None = None) -> str:
-    all_tasks = tasks.rows(c, "SELECT * FROM tasks ORDER BY id")
-    notes = {r["date"]: r["notes"] for r in tasks.rows(c, "SELECT * FROM day_entries")}
+    all_tasks = tasks.rows(c, f"SELECT * FROM tasks WHERE {db.mine(c)} ORDER BY id")
+    notes = {r["date"]: r["notes"] for r in tasks.rows(c, f"SELECT * FROM day_entries WHERE {db.mine(c)}")}
     updates: dict[int, list[dict]] = {}
-    for u in tasks.rows(c, "SELECT * FROM task_updates ORDER BY id"):
+    for u in tasks.rows(c, f"SELECT * FROM task_updates WHERE {_own(c)} ORDER BY id"):
         updates.setdefault(u["task_id"], []).append(u)
     confs: dict[int, list[dict]] = {}
-    for cf in tasks.rows(c, "SELECT * FROM confirmations ORDER BY id"):
+    for cf in tasks.rows(c, f"SELECT * FROM confirmations WHERE {_own(c)} ORDER BY id"):
         confs.setdefault(cf["task_id"], []).append(cf)
     mss: dict[int, list[dict]] = {}
-    for m in tasks.rows(c, "SELECT * FROM milestones ORDER BY task_id, position"):
+    for m in tasks.rows(c, f"SELECT * FROM milestones WHERE {_own(c)} ORDER BY task_id, position"):
         mss.setdefault(m["task_id"], []).append(m)
     days = sorted({t["plan_date"] for t in all_tasks} | set(notes))
     out = ["# Work Diary", f"_Exported {datetime.now():%Y-%m-%d %H:%M}_", ""]
