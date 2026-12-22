@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Week of {{ wk.start | short }} · Work Diary{% endblock %}
+{% block content %}
+
+{% macro move_menu(t, col_day=none) %}
+  <details class="pop-wrap bmove">
+    <summary class="act" title="Move to another day" aria-label="Move {{ t.title }} to another day">⇄ <span class="act-l">Move</span></summary>
+    <form method="post" action="/task/{{ t.id }}/move" class="pop menu">
+      <input type="hidden" name="next" value="{{ here }}">
+      <div class="mi-label">Move to</div>
+      {% for col in wk.columns if not col.is_past and col.day.isoformat() != t.plan_date %}
+        <button class="mi" name="to" value="{{ col.day.isoformat() }}">{{ 'Today' if col.is_today else col.day.strftime('%a %d %b') }}</button>
+      {% endfor %}
+      {% set nxt = wk.start + timedelta(days=7) %}
+      <button class="mi" name="to" value="{{ (nxt if nxt > wk.today else wk.today + timedelta(days=7 - wk.today.weekday())).isoformat() }}">Next Monday</button>
+      <button class="mi-pick" name="to" value="" hidden></button>
+      <label class="mi-date">Other day <input type="date" min="{{ wk.today.isoformat() }}"
+        onchange="if (this.value) { const b = this.form.querySelector('.mi-pick'); b.value = this.value; this.form.requestSubmit(b); }"></label>
+    </form>
+  </details>
+{% endmacro %}
+
+{% macro card(t, col=none, earlier=false) %}
+  {% set is_open = t.status in ('pending', 'in_progress', 'waiting') %}
+  {% set late = is_open and (earlier or (col and col.is_past)) %}
+  <article class="bcard prio-{{ t.priority }} st-{{ t.status }}{{ ' late' if late }}" data-id="{{ t.id }}"
+           {% if is_open %}draggable="true"{% endif %}>
+    <a class="btitle" href="/task/{{ t.id }}?next={{ here | urlencode }}">{% if t.status == 'done' %}<span class="btick" aria-label="Done">✓</span>{% endif %}{{ t.title }}</a>
+    {% set bits %}
+      {% if t.priority == 'high' and is_open %}<span class="bprio">High</span>{% endif %}
+      {% if t.status == 'in_progress' %}<span class="bst prog">In progress</span>{% elif t.status == 'waiting' %}<span class="bst blk">Blocked</span>{% endif %}
+      {% if late %}<span class="blate" title="Planned for {{ t.plan_date | short }} and not done yet">from {{ t.plan_date | short }}</span>{% endif %}
+      {% if t.due_date and is_open %}<span class="bdue {{ 'over' if t.due_date < wk.today.isoformat() }}">Due {{ t.due_date | short }}</span>{% endif %}
+      {% if t.pinned and is_open %}<span title="Pinned: stays on Today until done">📌</span>{% endif %}
+      {% if t.repeat %}<span class="repeat" title="{{ t.repeat }}">↻</span>{% endif %}
+      {% if t.ms_total %}<span class="bms" title="Milestones done">🏁 {{ t.ms_done }}/{{ t.ms_total }}</span>{% endif %}
+    {% endset %}
+    {% if bits | trim %}<div class="bmeta">{{ bits }}</div>{% endif %}
+    {% if is_open %}{{ move_menu(t) }}{% endif %}
+  </article>
+{% endmacro %}
+
+<div class="pagehead row-head">
+  <div>
+    <h1>Week board</h1>
+    <p class="muted">{{ wk.start.strftime('%a %d %b') }} – {{ wk.end.strftime('%a %d %b %Y') }}</p>
+  </div>
+  <div class="head-ctl">
+    <a class="btn small" href="/week?start={{ prev }}" title="Previous week" aria-label="Previous week">‹</a>
+    {% if not wk.has_today %}<a class="btn small" href="/week">This week</a>{% endif %}
+    <a class="btn small" href="/week?start={{ next }}" title="Next week" aria-label="Next week">›</a>
+  </div>
+</div>
+<p class="muted small wk-help">Drag a task to another day to re-plan it, or use its <b>⇄ Move</b> button. Finished tasks sit on the day they were done.</p>
+
+<div class="board {{ 'with-earlier' if wk.earlier }}">
+  {% if wk.earlier %}
+  <section class="bcol earlier" aria-label="Earlier, not done">
+    <header class="bhead"><span class="bday">Earlier</span><span class="bdate">not done yet</span><span class="bcount">{{ wk.earlier | length }}</span></header>
+    <div class="blist">{% for t in wk.earlier %}{{ card(t, earlier=true) }}{% endfor %}</div>
+    <p class="bempty">Nothing left over 🎉</p>
+  </section>
+  {% endif %}
+  {% for col in wk.columns %}
+  <section class="bcol{{ ' today' if col.is_today }}{{ ' past' if col.is_past }}" aria-label="{{ col.day.strftime('%A %d %B') }}"
+           {% if not col.is_past %}data-drop data-day="{{ col.day.isoformat() }}"{% endif %}>
+    <header class="bhead">
+      <a class="bday" href="/?d={{ col.day.isoformat() }}" title="Open this day">{{ col.day.strftime('%a') }}</a>
+      <span class="bdate">{{ col.day.strftime('%d %b') }}{% if col.is_today %} <span class="btoday">Today</span>{% endif %}</span>
+      <span class="bcount" title="Open + done">{{ col.count }}</span>
+    </header>
+    {% for m in col.targets %}
+    <a class="btarget {{ 'hit' if m.done_at }}" href="/task/{{ m.task_id }}?next={{ here | urlencode }}#milestones"
+       title="Milestone target: {{ m.task_title }}">🏁 {{ m.title }}<span>{{ m.task_title }}</span></a>
+    {% endfor %}
+    <div class="blist">
+      {% for t in col.open %}{{ card(t, col) }}{% endfor %}
+      {% for t in col.done %}{{ card(t, col) }}{% endfor %}
+    </div>
+    <p class="bempty">{{ 'Nothing recorded' if col.is_past else 'Free' }}</p>
+    {% if not col.is_past %}
+    <details class="badd">
+      <summary>+ Add</summary>
+      <form method="post" action="/capture">
+        <input type="hidden" name="day" value="{{ col.day.isoformat() }}"><input type="hidden" name="next" value="{{ here }}">
+        <input name="text" required autocomplete="off" placeholder="Task for {{ col.day.strftime('%a') }}" aria-label="New task for {{ col.day.strftime('%A') }}">
+        <button class="btn small primary">Add</button>
+      </form>
+    </details>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+
+<script>
+(() => {
+  let dragged = null;
+  const say = (msg, bad) => {
+    document.querySelectorAll('.toast').forEach(x => x.remove());
+    const t = document.createElement('div');
+    t.className = 'toast' + (bad ? ' warn' : ''); t.setAttribute('role', 'status');
+    t.innerHTML = '<span></span><button type="button" class="toast-x" aria-label="Dismiss">×</button>';
+    t.firstChild.textContent = msg;
+    const close = () => { t.classList.add('out'); setTimeout(() => t.remove(), 250); };
+    t.lastChild.addEventListener('click', close);
+    document.body.appendChild(t);
+    if (!bad) setTimeout(close, 3500);
+  };
+  const recount = () => document.querySelectorAll('.bcol').forEach(col => {
+    col.querySelector('.bcount').textContent = col.querySelectorAll('.bcard').length;
+  });
+  document.querySelectorAll('.bcard[draggable]').forEach(card => {
+    card.addEventListener('dragstart', e => {
+      dragged = card;
+      e.dataTransfer.setData('text/plain', card.dataset.id);
+      e.dataTransfer.effectAllowed = 'move';
+      requestAnimationFrame(() => card.classList.add('dragging'));
+      document.body.classList.add('is-dragging');
+    });
+    card.addEventListener('dragend', () => {
+      card.classList.remove('dragging');
+      document.body.classList.remove('is-dragging');
+      document.querySelectorAll('.bcol.over').forEach(c => c.classList.remove('over'));
+      dragged = null;
+    });
+  });
+  document.querySelectorAll('.bcol[data-drop]').forEach(col => {
+    col.addEventListener('dragover', e => { if (dragged) { e.preventDefault(); col.classList.add('over'); } });
+    col.addEventListener('dragleave', e => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
+    col.addEventListener('drop', async e => {
+      e.preventDefault();
+      col.classList.remove('over');
+      const card = dragged;
+      if (!card || card.closest('.bcol') === col) return;
+      const from = card.parentElement, next = card.nextSibling;
+      const list = col.querySelector('.blist');
+      list.insertBefore(card, list.querySelector('.bcard.st-done'));   // open tasks above done ones
+      card.classList.remove('late');
+      card.querySelector('.blate')?.remove();
+      recount();
+      try {
+        const r = await fetch('/week/move', { method: 'POST', body: new URLSearchParams({ task_id: card.dataset.id, to: col.dataset.day }) });
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.msg);
+        say(j.msg);
+      } catch (err) {
+        from.insertBefore(card, next); recount();                       // put it back
+        say(err.message && err.message.startsWith('⚠') ? err.message : '⚠️ Not moved: please reload and try again', true);
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

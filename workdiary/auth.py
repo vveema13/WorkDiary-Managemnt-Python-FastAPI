@@ -288,6 +288,53 @@ def authenticate(c, email: str, password: str, client: str = "") -> dict:
     return u
 
 
+# --------------------------------------------------------------------------- forgot password
+
+RESET_MINUTES = 60
+reset_throttle = _Throttle()
+reset_throttle.LIMIT = 3          # requests per email / per client address in 15 minutes
+
+
+def request_reset(c, email: str, client: str = "") -> tuple[dict, str] | None:
+    """Make a one-time reset link token for an active account. None if there's no such account (the caller shows
+    the same message either way, so nobody can probe which emails have accounts) or too many requests."""
+    keys = (f"e:{(email or '').strip().lower()}", f"ip:{client}")
+    if reset_throttle.blocked(*keys):
+        return None
+    reset_throttle.fail(*keys)
+    u = by_email(c, email or "")
+    if not u or u["status"] != "active":
+        return None
+    token = secrets.token_urlsafe(32)
+    now = datetime.now()
+    c.execute("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (_now(), u["id"]))
+    c.execute("INSERT INTO password_resets(token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)",
+              (_token_hash(token), u["id"], _now(),
+               (now + timedelta(minutes=RESET_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")))
+    c.execute("DELETE FROM password_resets WHERE expires_at < ?", ((now - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S"),))
+    return u, token
+
+
+def reset_user(c, token: str) -> dict | None:
+    """The account a reset link belongs to, if the link is still valid."""
+    if not token:
+        return None
+    r = c.execute("SELECT r.user_id FROM password_resets r WHERE r.token_hash = ? AND r.used_at IS NULL "
+                  "AND r.expires_at > ?", (_token_hash(token), _now())).fetchone()
+    u = get_user(c, r["user_id"]) if r else None
+    return u if u and u["status"] == "active" else None
+
+
+def finish_reset(c, token: str, new: str, confirm: str) -> dict:
+    u = reset_user(c, token)
+    if not u:
+        raise LookupError("This reset link has expired or was already used. Ask for a new one.")
+    set_password(c, u["id"], new, confirm)            # also signs the account out everywhere
+    c.execute("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (_now(), u["id"]))
+    throttle.clear(f"e:{u['email']}")
+    return u
+
+
 # --------------------------------------------------------------------------- sessions
 
 def _token_hash(token: str) -> str:

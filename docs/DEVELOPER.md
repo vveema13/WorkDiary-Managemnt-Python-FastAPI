@@ -122,6 +122,8 @@ workdiary/                  the application (a Python "package")
   recurring.py              repeating tasks: rules (every Mon/Thu, monthly…), making each day's copy
   tasktemplates.py          task templates: save a task + its milestone names, start new tasks from it
   report.py                 the "Status update" text on the Review page
+  board.py                  the Week board: which task goes in which day column
+  timetrack.py              time tracking: timer start/stop, time added by hand, totals, Review summary
   push.py                   browser (Web Push) notifications: keys, subscribed devices, sending
   digest.py                 builds notification messages (morning digest, end of day, reminders) as data
   notify.py                 sends a message: browser push, email (SMTP or webhook), Teams (webhook), macOS pop-up

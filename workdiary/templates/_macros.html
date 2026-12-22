@@ -382,6 +382,7 @@
       {% if t.carry_count %}<span class="m-warn" title="Moved forward to a later day {{ t.carry_count }} time(s)">Carried over {{ t.carry_count }}×</span>{% endif %}
       {% if t.source == 'unplanned' %}<span title="Not planned; it came up during the day">⚡ Came up</span>{% endif %}
       {% if t.repeat %}<span class="repeat" title="Repeating task: a new copy appears on each of these days">↻ {{ t.repeat }}</span>{% endif %}
+      {% if t.time_total %}<span title="Time tracked on this task">⏱ {{ t.time_total | dur }}</span>{% endif %}
       {% if t.moved_to %}<span>Moved to {{ t.moved_to | short }}</span>{% endif %}
       {% if t.status == 'done' and t.completed_at and ctx != 'done' %}<span>Done {{ t.completed_at | short }}</span>{% endif %}
       {% for tag in t.tags.split(',') if tag %}<a class="tag" href="/search?q=%23{{ tag }}">#{{ tag }}</a>{% endfor %}
@@ -411,6 +412,13 @@
         <button class="btn small to-today" title="Move into today's plan">Move to today</button></form>
     {% endif %}
     <button type="button" class="act" data-update="upd-{{ t.id }}" title="Write a progress update" aria-label="Add an update">✎ <span class="act-l">Update</span></button>
+    {% if t.timer_since %}
+    <form method="post" action="/timer/stop">{{ hidden_next(here) }}
+      <button class="act on timer-on" title="Timer running. Click to stop." aria-label="Stop timer">■ <span class="act-l" data-since="{{ t.timer_since }}">Stop</span></button></form>
+    {% else %}
+    <form method="post" action="/task/{{ t.id }}/timer/start">{{ hidden_next(here) }}
+      <button class="act" title="Start a timer: tracks time spent on this task" aria-label="Start timer">⏱ <span class="act-l">Start</span></button></form>
+    {% endif %}
     {{ remind_pop(t, here) }}
     <form method="post" action="/task/{{ t.id }}/pin">{{ hidden_next(here) }}
       <button class="act {{ 'on' if t.pinned }}" name="pinned" value="{{ '0' if t.pinned else '1' }}"

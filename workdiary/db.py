@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+-- "Forgot password" links: one-time, 1 hour. Only the sha256 of the token is stored.
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at    TEXT
+);
 -- Repeating tasks: when a task comes back. Each copy is a normal task with tasks.recurrence_id = id.
 CREATE TABLE IF NOT EXISTS recurrences (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,6 +88,18 @@ CREATE TABLE IF NOT EXISTS recurrences (
   active     INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
+-- Time tracking: one row per stretch of work on a task. Running timer = ended_at NULL.
+CREATE TABLE IF NOT EXISTS time_entries (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  started_at TEXT NOT NULL,
+  ended_at   TEXT,
+  minutes    INTEGER,
+  note       TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_time_task ON time_entries(task_id);
+CREATE INDEX IF NOT EXISTS idx_time_open ON time_entries(ended_at) WHERE ended_at IS NULL;
 -- Task templates: a saved task (+ milestone names, one per line) to start new tasks from.
 CREATE TABLE IF NOT EXISTS task_templates (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -19,6 +19,7 @@
   <nav>
     {% set path = request.url.path %}
     <a href="/" class="{{ 'on' if path == '/' }}">Today</a>
+    <a href="/week" class="{{ 'on' if path == '/week' }}">Week</a>
     <a href="/waiting" class="{{ 'on' if path == '/waiting' }}">Waiting{% if nav_waiting %} <span class="navcount {{ 'alert' if nav_followups }}"
        title="{{ nav_waiting }} open · {{ nav_followups }} follow-up(s) due">{{ nav_waiting }}</span>{% endif %}</a>
     <a href="/documents" class="{{ 'on' if path == '/documents' }}">Documents</a>
@@ -30,6 +31,14 @@
   <form class="search" action="/search" method="get">
     <input type="search" name="q" placeholder="Search tasks, #tags, notes…" value="{{ q or '' }}">
   </form>
+  {% if me and nav_timer %}
+  <form method="post" action="/timer/stop" class="timer-pill" title="Timer running on “{{ nav_timer.title }}”">
+    <input type="hidden" name="next" value="{{ here or '/' }}">
+    <a href="/task/{{ nav_timer.task_id }}#time"><span aria-hidden="true">⏱</span> <span class="tp-title">{{ nav_timer.title }}</span>
+      <b data-since="{{ nav_timer.started_at }}">{{ nav_timer.elapsed | dur }}</b></a>
+    <button aria-label="Stop timer" title="Stop timer">■</button>
+  </form>
+  {% endif %}
   {% if me %}
   <details class="pop-wrap usermenu">
     <summary class="who" title="Signed in as {{ me.email }}"><span class="avatar" aria-hidden="true">{{ me.name[:1] | upper }}</span>
@@ -193,6 +202,12 @@
     toast.querySelector('.toast-x').addEventListener('click', close);
     if (!toast.classList.contains('warn')) setTimeout(close, 5000);
   }
+  // Running timers count up (h:mm) without reloading.
+  const tick = () => document.querySelectorAll('[data-since]').forEach(el => {
+    const m = Math.max(0, Math.floor((Date.now() - new Date(el.dataset.since.replace(' ', 'T'))) / 60000));
+    el.textContent = Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
+  });
+  tick(); setInterval(tick, 15000);
   // After a form post the page reloads; put the user back where they were (not at the top).
   document.addEventListener('submit', () => sessionStorage.setItem('wd-scroll', location.pathname + '|' + scrollY));
   const saved = (sessionStorage.getItem('wd-scroll') || '').split('|');

@@ -359,6 +359,9 @@ def update_task(c: sqlite3.Connection, task_id: int, **fields) -> None:
         c.execute(f"UPDATE tasks SET {cols} WHERE id = ?", (*changes.values(), task_id))
         if "status" in changes:
             _event(c, task_id, changes["status"])
+            if changes["status"] in ("done", "dropped"):
+                from . import timetrack
+                timetrack.stop(c, task_id)              # finishing a task stops its timer
         if "pinned" in changes:
             _event(c, task_id, "pinned" if changes["pinned"] else "unpinned")
     if new_plan:
@@ -650,8 +653,13 @@ def merge_tasks(c: sqlite3.Connection, keep_id: int, other_id: int, title: str |
          max(keep["carry_count"], other["carry_count"]), min(keep["original_date"], other["original_date"]),
          keep["next_step"] or other["next_step"], min(reminds) if reminds else None, None if reminds else keep["reminded_at"],
          now_str(), keep_id))
-    for table in ("task_updates", "confirmations", "task_events"):
+    for table in ("task_updates", "confirmations", "task_events", "time_entries"):
         c.execute(f"UPDATE {table} SET task_id = ? WHERE task_id = ?", (keep_id, other_id))
+    if not keep.get("recurrence_id") and other.get("recurrence_id"):       # keep repeating if either did
+        c.execute("UPDATE tasks SET recurrence_id = ? WHERE id = ?", (other["recurrence_id"], keep_id))
+    if c.execute("SELECT COUNT(*) FROM time_entries WHERE task_id = ? AND ended_at IS NULL", (keep_id,)).fetchone()[0] > 1:
+        c.execute("UPDATE time_entries SET ended_at = ?, minutes = MAX(1, CAST(ROUND((julianday(?) - julianday(started_at)) * 1440) AS INTEGER)) "
+                  "WHERE task_id = ? AND ended_at IS NULL", (now_str(), now_str(), keep_id))
     # milestones: append after the kept task's own
     start = c.execute("SELECT COALESCE(MAX(position), 0) FROM milestones WHERE task_id = ?", (keep_id,)).fetchone()[0]
     c.execute("UPDATE milestones SET task_id = ?, position = position + ? WHERE task_id = ?", (keep_id, start, other_id))
@@ -865,9 +873,10 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
     attach_updates(c, v.pinned + v.blocked + v.overdue + v.carried + v.planned + v.done + v.moved_out + v.came_up + v.upcoming)
     from . import attachments
     attachments.attach_files(c, everything, v.waiting)
-    from . import milestones, recurring
+    from . import milestones, recurring, timetrack
     milestones.attach(c, everything, day)
     recurring.attach(c, everything)
+    timetrack.attach(c, everything)
     return v
 
 

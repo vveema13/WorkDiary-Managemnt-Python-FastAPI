@@ -13,12 +13,12 @@ from typing import Annotated
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, config, milestones, attachments, db, digest, export, notify, scheduler as jobs, tasks
+from . import auth, config, milestones, attachments, db, digest, export, notify, scheduler as jobs, tasks, timetrack
 from .db import get_settings, set_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -80,7 +80,8 @@ templates.env.filters["when"] = _when
 templates.env.filters["when_short"] = _when_short
 templates.env.filters["stamp"] = _stamp
 templates.env.filters["filesize"] = attachments.human_size
-templates.env.globals.update(age=_age, today_iso=lambda: date.today().isoformat())
+templates.env.filters["dur"] = timetrack.fmt
+templates.env.globals.update(age=_age, today_iso=lambda: date.today().isoformat(), timedelta=timedelta)
 
 
 @asynccontextmanager
@@ -109,7 +110,7 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 COOKIE = "wd_session"
 _current: ContextVar[dict | None] = ContextVar("wd_user", default=None)
-PUBLIC = ("/login", "/register", "/static/", "/sw.js", "/manifest.webmanifest")
+PUBLIC = ("/login", "/register", "/forgot", "/reset/", "/static/", "/sw.js", "/manifest.webmanifest")
 
 
 def get_db():
@@ -246,6 +247,7 @@ def _render(request: Request, template: str, **ctx):
             "wait_on_opts": tasks.waiting_on_options(c),
             "me": me,
             "nav_pending_users": auth.pending_count(c) if me["role"] == "admin" else 0,
+            "nav_timer": timetrack.running(c),
         }
     return templates.TemplateResponse(
         request, template, {"msg": request.query_params.get("msg"), "here": _here(request), **nav, **ctx})
@@ -617,10 +619,12 @@ def task_edit(request: Request, task_id: int, next: str = "/"):
         ms_sources = milestones.sources(c, task_id)
         from . import recurring
         repeat = recurring.for_task(c, task_id)
+        timelog = timetrack.for_task(c, task_id)
         merge_opts = tasks.rows(c, f"SELECT id, title FROM tasks WHERE {db.mine(c)} AND id != ? AND status IN ('pending','in_progress','waiting') "
                                    "ORDER BY plan_date DESC, id DESC LIMIT 100", (task_id,))
     return _render(request, "edit.html", t=t, events=events, updates=updates, confs=confs, next=next,
-                   ms_sources=ms_sources, merge_opts=merge_opts, repeat=repeat, weekdays=WEEKDAYS)
+                   ms_sources=ms_sources, merge_opts=merge_opts, repeat=repeat, weekdays=WEEKDAYS,
+                   timelog=timelog)
 
 
 @app.post("/task/{task_id}")
@@ -683,7 +687,8 @@ def review_page(request: Request, period: str = "week", start: str | None = None
     with get_db() as c:
         st = tasks.stats(c, s, e)
         rep = report.build(c, s, e)
-    return _render(request, "review.html", st=st, period=period, rep=rep,
+        spent = timetrack.summary(c, s, e)
+    return _render(request, "review.html", st=st, period=period, rep=rep, spent=spent,
                    prev=tasks.period_bounds(period, prev_anchor)[0].isoformat(),
                    next=next_anchor.isoformat())
 
@@ -881,6 +886,77 @@ def login(request: Request, email: Annotated[str, Form()] = "", password: Annota
     except ValueError as e:
         return _render(request, "auth.html", mode="login", next=next, email=email, error=str(e))
     return _signed_in(next, u["id"])
+
+
+def _send_reset(name: str, email: str, uid: int, token: str) -> None:
+    """Email the link if email works on this server; otherwise ask the admins to help (they can set a password)."""
+    if notify.smtp_configured():
+        link = config.BASE_URL.rstrip("/") + "/reset/" + token
+        msg = digest.Message(kind="account", title="🔑 Reset your Work Diary password",
+                             summary=f"Hi {name}, open the link below within {auth.RESET_MINUTES} minutes to choose a new "
+                                     "password. If you didn't ask for this, ignore this email; your password stays the same.",
+                             link=link)
+        res = notify.send(msg, {"_account_email": email}, channels=["email"])
+        if not res.get("email"):
+            return
+    admin_msg = digest.Message(kind="account", title=f"🔑 {name} forgot their password",
+                               summary=f"{name} ({email}) asked to reset their password"
+                                       + ("" if notify.smtp_configured() else ", but email isn't set up on this server")
+                                       + ". Set a temporary password for them in Users, and tell them.",
+                               link=config.BASE_URL.rstrip("/") + "/admin/users")
+    with db.get_db() as c:
+        admin_ids = [a["id"] for a in auth.admins(c) if a["id"] != uid]
+    for a in admin_ids:
+        with db.get_db(a) as c:
+            settings = get_settings(c)
+        notify.send(admin_msg, settings, channels=notify.enabled_channels(settings))
+
+
+@app.get("/forgot")
+def forgot_page(request: Request):
+    return _render(request, "auth.html", mode="forgot")
+
+
+@app.post("/forgot")
+def forgot(request: Request, email: Annotated[str, Form()] = ""):
+    with db.get_db() as c:
+        found = auth.request_reset(c, email, _client(request))
+    if found:
+        u, token = found
+        _in_background(_send_reset, u["name"], u["email"], u["id"], token)
+    # same answer whether or not the account exists
+    return _render(request, "auth.html", mode="forgot-sent", email=email.strip())
+
+
+def _no_leak(resp):
+    # The token is in the address: never send it to other sites. (Not "no-referrer": with that, browsers send
+    # "Origin: null" on the form post and the cross-site check refuses it.)
+    resp.headers["Referrer-Policy"] = "same-origin"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/reset/{token}")
+def reset_page(request: Request, token: str):
+    with db.get_db() as c:
+        u = auth.reset_user(c, token)
+    return _no_leak(_render(request, "auth.html", mode="reset" if u else "reset-bad", token=token,
+                            reset_name=u["name"] if u else ""))
+
+
+@app.post("/reset/{token}")
+def reset(request: Request, token: str, password: Annotated[str, Form()] = "", confirm: Annotated[str, Form()] = ""):
+    try:
+        with db.get_db() as c:
+            auth.finish_reset(c, token, password, confirm)
+    except LookupError:
+        return _no_leak(_render(request, "auth.html", mode="reset-bad", token=""))
+    except ValueError as e:
+        with db.get_db() as c:
+            u = auth.reset_user(c, token)
+        return _no_leak(_render(request, "auth.html", mode="reset", token=token, reset_name=u["name"] if u else "",
+                                error=str(e)))
+    return _redirect("/login", "🔑 Password changed. Sign in with your new password.")
 
 
 @app.get("/register")
@@ -1143,3 +1219,79 @@ def templates_page(request: Request):
     with get_db() as c:
         items = tasktemplates.list_all(c)
     return _render(request, "templates.html", items=items)
+
+
+# --------------------------------------------------------------------------- week board
+
+@app.get("/week")
+def week_page(request: Request, start: str | None = None):
+    from . import board
+    with get_db() as c:
+        wk = board.week(c, _iso(start) or tasks.today())
+    here = f"/week?start={wk.start.isoformat()}"
+    return _render(request, "week.html", wk=wk, here=here,
+                   prev=(wk.start - timedelta(days=7)).isoformat(), next=(wk.start + timedelta(days=7)).isoformat())
+
+
+@app.post("/week/move")
+def week_move(task_id: Annotated[int, Form()], to: Annotated[str, Form()]):
+    """Drag-and-drop on the week board (answers JSON; the Move menu uses /task/{id}/move instead)."""
+    target = _iso(to)
+    if not target:
+        return JSONResponse({"ok": False, "msg": "⚠️ Not a date"}, 400)
+    if target < tasks.today():
+        return JSONResponse({"ok": False, "msg": "⚠️ Can't plan work on a past day"}, 400)
+    try:
+        with get_db() as c:
+            t = tasks.get_task(c, task_id)
+            if not t:
+                return JSONResponse({"ok": False, "msg": "⚠️ Task not found"}, 404)
+            if t["status"] not in ("pending", "in_progress", "waiting"):
+                return JSONResponse({"ok": False, "msg": "⚠️ Only open tasks can be moved"}, 400)
+            tasks.move_task(c, task_id, target.isoformat())
+    except ValueError as e:
+        return JSONResponse({"ok": False, "msg": f"⚠️ {e}"}, 400)
+    label = "today" if target == tasks.today() else _short(target)
+    return JSONResponse({"ok": True, "msg": f"#{task_id} moved to {label}"})
+
+
+# --------------------------------------------------------------------------- time tracking
+
+@app.post("/task/{task_id}/timer/start")
+def timer_start(task_id: int, next: Annotated[str, Form()] = "/"):
+    out = {}
+    def go(c):
+        out["stopped"] = timetrack.start(c, task_id)
+    r = _act(go, next, "")
+    if "stopped" not in out:
+        return r
+    return _redirect(next, f"⏱ Timer started on #{task_id}" + (f" (stopped “{out['stopped']}”)" if out["stopped"] else ""))
+
+
+@app.post("/timer/stop")
+def timer_stop(next: Annotated[str, Form()] = "/"):
+    with get_db() as c:
+        done = timetrack.stop(c)
+    if not done:
+        return _redirect(next, "No timer was running")
+    return _redirect(next, f"⏱ Stopped: {timetrack.fmt(done['minutes'])} on “{done['title']}”")
+
+
+@app.post("/task/{task_id}/time")
+def time_log(task_id: int, duration: Annotated[str, Form()], day: Annotated[str, Form()] = "",
+             note: Annotated[str, Form()] = "", next: Annotated[str, Form()] = "/"):
+    out = {}
+    def go(c):
+        out["m"] = timetrack.log(c, task_id, duration, day or None, note)
+    r = _act(go, next, "")
+    return r if "m" not in out else _redirect(next, f"⏱ Logged {timetrack.fmt(out['m'])} on #{task_id}")
+
+
+@app.post("/time/{entry_id}/edit")
+def time_edit(entry_id: int, duration: Annotated[str, Form()], next: Annotated[str, Form()] = "/"):
+    return _act(lambda c: timetrack.edit(c, entry_id, duration), next, "⏱ Time changed")
+
+
+@app.post("/time/{entry_id}/delete")
+def time_delete(entry_id: int, next: Annotated[str, Form()] = "/"):
+    return _act(lambda c: timetrack.delete(c, entry_id), next, "Time entry deleted")

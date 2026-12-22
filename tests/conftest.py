@@ -22,6 +22,7 @@ def tmp_db(tmp_path, monkeypatch):
         db.set_settings(c, {"notify_email": "0", "notify_teams": "0", "notify_macos": "0"})
     scheduler._tried.clear()
     auth.throttle._fails.clear()
+    auth.reset_throttle._fails.clear()
     yield
 
 

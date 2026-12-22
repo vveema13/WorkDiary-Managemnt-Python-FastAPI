@@ -854,6 +854,41 @@ def template_cmd(action: Annotated[str, typer.Argument(help="list | save | use |
         _fail(str(e))
 
 
+# --------------------------------------------------------------------------- time tracking
+
+@app.command("time")
+def time_cmd(action: Annotated[str, typer.Argument(help="start | stop | log | show | status")] = "status",
+             task_id: Annotated[Optional[int], typer.Argument()] = None,
+             duration: Annotated[Optional[str], typer.Argument(help="log: 45m, 1h30m, 1.5h")] = None,
+             note: Annotated[str, typer.Option("--note", "-n")] = "",
+             day: Annotated[Optional[str], typer.Option("--day", help="log: YYYY-MM-DD (default today)")] = None):
+    """Time tracking:  wd time start 7 · wd time stop · wd time log 7 45m -n "call with Ops" · wd time show 7"""
+    from . import timetrack
+    try:
+        with get_db() as c:
+            if action == "start" and task_id:
+                stopped = timetrack.start(c, task_id)
+                _ok(f"⏱ Timer started on #{task_id}" + (f" (stopped “{stopped}”)" if stopped else ""))
+            elif action == "stop":
+                done = timetrack.stop(c)
+                _ok(f"⏱ Stopped: {timetrack.fmt(done['minutes'])} on “{done['title']}”" if done else "No timer was running")
+            elif action == "log" and task_id and duration:
+                _ok(f"⏱ Logged {timetrack.fmt(timetrack.log(c, task_id, duration, day, note))} on #{task_id}")
+            elif action == "show" and task_id:
+                info = timetrack.for_task(c, task_id)
+                typer.echo(f"Total {timetrack.fmt(info['total'])}")
+                for e in info["entries"]:
+                    typer.echo(f"  {e['started_at'][:16]}  {timetrack.fmt(e['shown']):>7}  {e['note']}"
+                               + ("  (running)" if not e["ended_at"] else ""))
+            elif action == "status":
+                r = timetrack.running(c)
+                typer.echo(f"⏱ {timetrack.fmt(r['elapsed'])} on #{r['task_id']} {r['title']}" if r else "No timer running")
+            else:
+                _fail("Use: wd time [status] | start ID | stop | log ID 45m [-n NOTE] [--day DATE] | show ID")
+    except (LookupError, ValueError) as e:
+        _fail(str(e))
+
+
 # --------------------------------------------------------------------------- accounts
 
 def _ask_password() -> str:

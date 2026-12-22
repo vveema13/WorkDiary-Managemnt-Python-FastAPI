@@ -61,6 +61,23 @@
   </table>
 </section>
 
+<section class="sec" id="time-spent">
+  <div class="sec-head"><h2>⏱ Time spent</h2>{% if spent.total %}<span class="muted small">{{ spent.total | dur }} in total</span>{% endif %}</div>
+  <div class="sec-body">
+    {% if spent.tasks %}
+    {% set top = spent.tasks[0].minutes %}
+    <ul class="spent-list">
+      {% for x in spent.tasks %}
+      <li><a href="/task/{{ x.id }}?next=/review#time">{{ x.title }}</a><b>{{ x.minutes | dur }}</b>
+        <span class="spent-bar"><i style="width: {{ (100 * x.minutes / top) | round(1) }}%"></i></span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted small">No time tracked in this period. Use <b>⏱ Start</b> on a task, or add time on its page.</p>
+    {% endif %}
+  </div>
+</section>
+
 {% if st.by_tag %}
 <section class="sec">
   <div class="sec-head"><h2>Completed by tag</h2></div>

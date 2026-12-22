@@ -150,6 +150,7 @@ workdiary/
   auth.py        accounts, passwords, sessions, approval
   milestones.py  milestones · attachments.py documents
   recurring.py   repeating tasks · tasktemplates.py templates · report.py status update
+  board.py       week board · timetrack.py timers and time logged
   push.py        browser (Web Push) notifications
   digest.py      builds morning / EOD / due / per-task messages (channel-agnostic)
   notify.py      renders + sends: browser push, email (SMTP/webhook), Teams Adaptive Card, macOS
@@ -201,6 +202,11 @@ tail -f ~/Library/Logs/workdiary.log
   **Make admin** / **Remove admin**, and **Set password** for someone who forgot theirs. There's always at least one
   admin, and you can't disable or demote yourself.
 - **Your name › Account:** change your name or password (this signs out your other devices) and sign out.
+- **Forgot password:** the link on the sign-in page asks for the email. If the server can send email (SMTP or the
+  email webhook in `.env`), the person gets a one-time link that works for 60 minutes. Choosing a new password signs
+  them out everywhere. Admins are also told, so they can set a temporary password from **Users**, which is the way
+  it works when email isn't set up. The page gives the same answer whether or not the email has an account, and
+  allows 3 requests per 15 minutes. The link uses `WORKDIARY_URL`, so set that to the address people really use.
 - **Settings** are per person: times, workdays, channels, **Email to** and **Teams webhook link**. macOS pop-ups are
   for admins only, because they appear on the machine running the app.
 - **CLI:** works on the first admin's diary, or on `WD_USER=someone@company.com wd …`. Account commands:
@@ -318,6 +324,24 @@ Manage them from ☰ → *Templates*. CLI: `wd template`, `wd template save 12 -
 was done, milestones reached, work in progress (with milestone progress and the latest update), what you're
 waiting on and from whom, and what's coming up next week. Edit it in the box if you like, then **Copy text** and
 paste it into email or Teams. **Send to me** sends it to your own notification channels. Use ‹ › to pick another week.
+
+### Week board
+**Week** in the top bar shows Mon–Sun as columns. Open work sits on its planned day, and finished work sits on the
+day it was done (✓). **Drag** a card to another day to re-plan it, or use its **⇄ Move** button (also on phones):
+today, any later day this week, next Monday, or any date. Past days can't take new work. Left-over open work from
+earlier weeks shows in an **Earlier** column. Milestone targets show as 🏁 under their day. **+ Add** at the bottom
+of a day adds a task straight onto that day. ‹ › change week; the day name opens that day's page.
+
+### Time tracking
+- **⏱ Start** on a task starts a timer, and the task becomes *In progress*. Only one timer runs at a time: starting
+  another stops the first. A ⏱ pill in the top bar shows what's running and for how long, and **■** stops it.
+  Marking the task done or dropped stops it too.
+- **Time you already spent** (a meeting, a call): on the task page, under **⏱ Time**, type `45m`, `1h30m` or `1.5h`,
+  pick the day and add a note if you like. Every entry can be corrected (✎) or deleted there.
+- The task row shows the total (⏱ 3h 20m). **Review** has **⏱ Time spent** per task for the week or month, and the
+  status update adds the total and each task's time.
+- Merging tasks keeps the time of both.
+- CLI: `wd time start 12`, `wd time stop`, `wd time log 12 45m -n "call with Ops"`, `wd time show 12`, `wd time`.
 
 ### Pinned updates
 Hover any update under a task and click **📌** to pin it: pinned updates always show at the top of the task (highlighted), however many newer updates come after them. Click 📌 again to unpin. The task page has **📌 Pin / Unpin** on every update. CLI: `wd show 12` lists update ids as `[uN]`, then `wd pin-update N` (or `--off`).

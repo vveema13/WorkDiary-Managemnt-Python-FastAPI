@@ -62,14 +62,19 @@ def build(c: sqlite3.Connection, start: date, end: date) -> dict:
     waiting = tasks.open_confirmations(c, end)
     tasks.attach_updates(c, done + active)
     milestones.attach(c, active)
+    from . import timetrack
+    spent = timetrack.summary(c, start, end)
+    mins = {x["id"]: x["minutes"] for x in spent["tasks"]}
+    def tm(t):
+        return f" [{timetrack.fmt(mins[t['id']])}]" if mins.get(t["id"]) else ""
 
     sections = []
-    sections.append(("✅ Done", [t["title"] + (f" — {_latest_note(t)}" if _latest_note(t) else "") for t in done]))
+    sections.append(("✅ Done", [t["title"] + tm(t) + (f" — {_latest_note(t)}" if _latest_note(t) else "") for t in done]))
     sections.append(("🏁 Milestones reached", [f"{m['task_title']}: {m['title']} ({_short(m['done_at'])})" for m in reached]))
     prog = []
     for t in active:
         bits = [b for b in (_ms_bit(t), _latest_note(t)) if b]
-        prog.append(t["title"] + (" — " + " · ".join(bits) if bits else ""))
+        prog.append(t["title"] + tm(t) + (" — " + " · ".join(bits) if bits else ""))
     sections.append(("🔄 In progress", prog))
     sections.append(("⏳ Waiting on others", [
         f"{w['title']}: {w['what'] or 'confirmation'}" + (f" (from {w['waiting_on']}" if w["waiting_on"] else " (")
@@ -82,6 +87,9 @@ def build(c: sqlite3.Connection, start: date, end: date) -> dict:
     period = f"{start:%d %b} – {end:%d %b %Y}" if start != end else f"{start:%d %b %Y}"
     title = f"Status update: {period}"
     lines = [title, ""]
+    if spent["total"]:
+        lines[1:1] = [f"Time tracked: {timetrack.fmt(spent['total'])}", ""]
+        lines.pop()
     for head, items in sections:
         if not items:
             continue

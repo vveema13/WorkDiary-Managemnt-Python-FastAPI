@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ {'login': 'Sign in', 'register': 'Create an account', 'registered': 'Registration sent', 'setup': 'Set up'}[mode] }} · Work Diary</title>
+  <title>{{ {'login': 'Sign in', 'register': 'Create an account', 'registered': 'Registration sent', 'setup': 'Set up', 'forgot': 'Forgot password', 'forgot-sent': 'Check your email', 'reset': 'New password', 'reset-bad': 'Link expired'}[mode] }} · Work Diary</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="manifest" href="/manifest.webmanifest">
   <meta name="theme-color" content="#0b7a75">
@@ -28,7 +28,39 @@
       <button class="btn primary">Sign in</button>
     </form>
     <p class="auth-alt">New here? <a href="/register">Create an account</a>. An admin approves it before you can sign in.</p>
-    <p class="auth-alt muted small">Forgot your password? Ask your admin to set a new one.</p>
+    <p class="auth-alt muted small"><a href="/forgot">Forgot your password?</a></p>
+
+  {% elif mode == 'forgot' %}
+    <h1>Forgot your password?</h1>
+    <p class="auth-lead">Enter the email you sign in with. We'll send a link to choose a new password.</p>
+    <form method="post" action="/forgot" class="auth-form">
+      <label>Email <input type="email" name="email" autocomplete="username" required autofocus></label>
+      <button class="btn primary">Send reset link</button>
+    </form>
+    <p class="auth-alt"><a href="/login">Back to sign in</a></p>
+
+  {% elif mode == 'forgot-sent' %}
+    <h1>Check your email</h1>
+    <p class="auth-lead">If <b>{{ email }}</b> has an account here, a link to reset the password is on its way.
+      It works once, for 60 minutes.</p>
+    <p class="auth-note">No email after a few minutes? Your admin has been told too and can set a temporary password for you.</p>
+    <p class="auth-alt"><a href="/login">Back to sign in</a></p>
+
+  {% elif mode == 'reset' %}
+    <h1>Choose a new password</h1>
+    <p class="auth-lead">For {{ reset_name }}. After this you'll be signed out on every device.</p>
+    {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/reset/{{ token }}" class="auth-form">
+      <label>New password <input type="password" name="password" autocomplete="new-password" minlength="8" required autofocus>
+        <span class="hint-text">at least 8 characters</span></label>
+      <label>New password again <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+      <button class="btn primary">Save new password</button>
+    </form>
+
+  {% elif mode == 'reset-bad' %}
+    <h1>This link doesn't work any more</h1>
+    <p class="auth-lead">Reset links work once, for 60 minutes. Ask for a new one.</p>
+    <p class="auth-alt"><a class="btn primary" href="/forgot">Send a new link</a> &nbsp; <a href="/login">Back to sign in</a></p>
 
   {% elif mode == 'register' %}
     <h1>Create an account</h1>

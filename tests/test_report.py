@@ -53,6 +53,6 @@ def test_page_titles_are_clean():
     with signed_in(TestClient(app)) as client:
         client.post("/capture", data={"text": "Title check"})
         for path in ["/", "/waiting", "/documents", "/history", "/review", "/review?period=month", "/export",
-                     "/settings", "/search?q=x", "/task/1", "/repeating", "/templates", "/account", "/admin/users"]:
+                     "/settings", "/search?q=x", "/task/1", "/repeating", "/templates", "/week", "/account", "/admin/users"]:
             m = re.search(r"<title>(.*?)</title>", client.get(path).text, re.S)
             assert m and "<" not in m.group(1) and "document." not in m.group(1) and len(m.group(1)) < 120, path

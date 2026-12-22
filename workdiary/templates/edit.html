@@ -117,6 +117,55 @@
   </div>
 </section>
 
+{% set t_live = t.status in ('pending', 'in_progress', 'waiting') %}
+<section class="sec" id="time">
+  <div class="sec-head"><h2>⏱ Time</h2>{% if timelog.total %}<span class="muted small">{{ timelog.total | dur }} in total</span>{% endif %}</div>
+  <div class="sec-body">
+    <div class="time-ctl">
+      {% if timelog.running %}
+      <form method="post" action="/timer/stop"><input type="hidden" name="next" value="{{ self_url }}#time">
+        <button class="btn small primary">■ Stop timer</button></form>
+      <span class="muted small">running for <b data-since="{{ timelog.running.started_at }}">{{ timelog.running.shown | dur }}</b></span>
+      {% elif t_live %}
+      <form method="post" action="/task/{{ t.id }}/timer/start"><input type="hidden" name="next" value="{{ self_url }}#time">
+        <button class="btn small primary">⏱ Start timer</button></form>
+      {% endif %}
+      <form method="post" action="/task/{{ t.id }}/time" class="time-log">
+        <input type="hidden" name="next" value="{{ self_url }}#time">
+        <input name="duration" required placeholder="45m or 1h30m" aria-label="Time spent" size="9">
+        <input type="date" name="day" value="{{ today_iso() }}" max="{{ today_iso() }}" aria-label="Day">
+        <input name="note" maxlength="200" placeholder="What you did (optional)" aria-label="Note">
+        <button class="btn small">Add time</button>
+      </form>
+    </div>
+    {% if timelog.entries %}
+    <ul class="time-list">
+      {% for e in timelog.entries %}
+      <li>
+        <span class="tl-day">{{ e.started_at | short }}</span>
+        <span class="tl-span muted small">{% if not e.ended_at %}running since {{ e.started_at[11:16] }}{% elif e.started_at == e.ended_at %}added by hand{% else %}{{ e.started_at[11:16] }}–{{ e.ended_at[11:16] }}{% endif %}</span>
+        <b class="tl-min">{{ e.shown | dur }}</b>
+        <span class="tl-note">{{ e.note }}</span>
+        {% if e.ended_at %}
+        <details class="pop-wrap">
+          <summary class="act" title="Change the time" aria-label="Change the time">✎</summary>
+          <form method="post" action="/time/{{ e.id }}/edit" class="pop"><input type="hidden" name="next" value="{{ self_url }}#time">
+            <label>Time spent <input name="duration" value="{{ e.minutes | dur }}" required></label>
+            <button class="btn small primary">Save</button></form>
+        </details>
+        {% endif %}
+        <form method="post" action="/time/{{ e.id }}/delete" onsubmit="return confirm('Delete this time entry?')">
+          <input type="hidden" name="next" value="{{ self_url }}#time">
+          <button class="act" title="Delete" aria-label="Delete time entry">×</button></form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted small">Press <b>Start timer</b> when you begin and <b>Stop</b> when you finish (only one timer runs at a time), or add time you already spent.</p>
+    {% endif %}
+  </div>
+</section>
+
 <section class="sec" id="repeat">
   <div class="sec-head"><h2>↻ Repeat</h2>{% if repeat and repeat.active %}<span class="muted small">{{ repeat.label }}{% if repeat.until %} until {{ repeat.until | short }}{% endif %}</span>{% endif %}</div>
   <div class="sec-body">
