@@ -72,6 +72,21 @@
 <script>
   // Lets the browser offer "Install app" and receive notifications (see /sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  // Older updates under a task: each "Show more" click reveals the next few (Settings › Older updates per "Show more").
+  document.addEventListener('click', e => {
+    const more = e.target.closest('.older-more'), less = e.target.closest('.older-less');
+    if (!more && !less) return;
+    const box = (more || less).closest('.older'), items = [...box.querySelectorAll('li.old')];
+    const step = +box.dataset.step || 5, btn = box.querySelector('.older-more');
+    if (less) items.forEach(li => li.classList.remove('shown'));
+    else items.filter(li => !li.classList.contains('shown')).slice(0, step).forEach(li => li.classList.add('shown'));
+    const left = items.filter(li => !li.classList.contains('shown')).length, next = Math.min(step, left);
+    btn.hidden = !left;
+    btn.textContent = `Show ${next} ${less ? 'older' : 'more'} update${next > 1 ? 's' : ''}`;
+    box.querySelector('.older-left').textContent = left ? `${left} ${less ? 'older' : 'left'}` : '';
+    box.querySelector('.older-less').hidden = left === items.length;
+    box.classList.toggle('open', left < items.length);
+  });
   // "/" focuses quick capture (or search when there's no capture box).
   document.addEventListener('keydown', e => {
     if (e.key !== '/' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;

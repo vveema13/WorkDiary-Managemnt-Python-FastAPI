@@ -60,7 +60,7 @@ def week(c: sqlite3.Connection, anchor: date | None = None) -> Week:
                    is_past=start + timedelta(days=i) < t0) for i in range(7)]
     by_day = {col.day.isoformat(): col for col in cols}
 
-    opened = rows(c, f"SELECT * FROM tasks WHERE {M} AND status IN ('pending','in_progress','waiting') "
+    opened = rows(c, f"SELECT * FROM tasks WHERE {M} AND status IN ('pending','in_progress','waiting','on_hold') "
                      f"AND plan_date BETWEEN ? AND ? ORDER BY {ORDER_SQL}", (s, e))
     done = rows(c, f"SELECT * FROM tasks WHERE {M} AND status = 'done' AND substr(completed_at,1,10) BETWEEN ? AND ? "
                    "ORDER BY completed_at", (s, e))

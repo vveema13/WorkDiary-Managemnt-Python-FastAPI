@@ -108,6 +108,7 @@ def morning(c: sqlite3.Connection, day: date | None = None) -> Message:
         Section(plan_title, [task_line(t, day) for t in v.planned],
                 empty="Nothing planned yet — open the diary and plan your day."),
         Section("⛔ Blocked until confirmed", [task_line(t, day) for t in v.blocked]),
+        Section("⏸ On hold", [task_line(t, day) for t in v.on_hold]),
         Section("⏳ Awaiting confirmation", [waiting_line(x) for x in v.waiting]),
         Section("🏁 Milestones due soon or late", [milestone_line(m) for m in _ms_alerts(c, day)]),
     ]

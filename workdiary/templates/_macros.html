@@ -9,6 +9,7 @@
 {% macro status_pill(t) -%}
   {% if t.status == 'in_progress' %}<span class="pill st-progress">In progress</span>
   {% elif t.status == 'waiting' %}<span class="pill st-blocked">Blocked</span>
+  {% elif t.status == 'on_hold' %}<span class="pill st-hold">On hold</span>
   {% elif t.status == 'done' %}<span class="pill st-done">Done</span>
   {% elif t.status == 'dropped' %}<span class="pill st-dropped">Dropped</span>{% endif %}
 {%- endmacro %}
@@ -169,10 +170,12 @@
   </ul>
   {% endif %}
   {% if t.older_updates %}
-  <details class="older">
-    <summary>Show {{ t.older_updates | length }} older update{{ 's' if t.older_updates | length > 1 }}</summary>
-    <ul class="upd-list">{% for u in t.older_updates %}{{ upd_item(u, here) }}{% endfor %}</ul>
-  </details>
+  {% set n, step = t.older_updates | length, t.older_step or 5 %}
+  <div class="older" data-step="{{ step }}">
+    <ul class="upd-list">{% for u in t.older_updates %}{{ upd_item(u, here, 'old') }}{% endfor %}</ul>
+    <button type="button" class="older-more" aria-label="Show older updates">Show {{ [step, n] | min }} older update{{ 's' if [step, n] | min > 1 }}</button><span class="older-left">{{ n }} older</span>
+    <button type="button" class="older-less" hidden>Hide older</button>
+  </div>
   {% endif %}
 {%- endmacro %}
 
@@ -206,13 +209,14 @@
 
 {# Status as a button: shows the current status, click to change it. #}
 {% macro status_pop(t, here) -%}
-{% set labels = {'pending': 'To do', 'in_progress': 'In progress', 'waiting': 'Blocked', 'done': 'Done', 'dropped': 'Dropped'} %}
-{% set cls = {'pending': 'st-todo', 'in_progress': 'st-progress', 'waiting': 'st-blocked', 'done': 'st-done', 'dropped': 'st-dropped'} %}
+{% set labels = {'pending': 'To do', 'in_progress': 'In progress', 'waiting': 'Blocked', 'on_hold': 'On hold', 'done': 'Done', 'dropped': 'Dropped'} %}
+{% set cls = {'pending': 'st-todo', 'in_progress': 'st-progress', 'waiting': 'st-blocked', 'on_hold': 'st-hold', 'done': 'st-done', 'dropped': 'st-dropped'} %}
 <details class="pop-wrap status-pop">
   <summary class="pill status-btn {{ cls[t.status] }}" title="Change status" aria-label="Status: {{ labels[t.status] }}. Click to change.">{{ labels[t.status] }} <span class="caret">▾</span></summary>
   <div class="pop menu status-menu">
     <form method="post" action="/task/{{ t.id }}/status">{{ hidden_next(here) }}
       {% for st, icon, hint in [('pending', '○', 'Not started yet'), ('in_progress', '▶', 'Working on it'),
+                                ('on_hold', '⏸', 'Paused; off your daily plan until resumed'),
                                 ('done', '✓', 'Finished'), ('dropped', '✕', "Won't do; kept in history")] %}
       <button class="mi {{ 'cur' if t.status == st }}" name="status" value="{{ st }}" {{ 'disabled' if t.status == st }}>
         <span class="mi-ic">{{ icon }}</span><span class="mi-lbl">{{ labels[st] }}{% if t.status == st %} <span class="mi-now">current</span>{% endif %}</span>
@@ -321,7 +325,13 @@
     {% if t.status in ('pending', 'in_progress') %}
     <form method="post" action="/task/{{ t.id }}/status">{{ hidden_next(here) }}
       {% if t.status == 'pending' %}<button class="mi" name="status" value="in_progress">▶&nbsp; Start working</button>
-      {% else %}<button class="mi" name="status" value="pending">⏸&nbsp; Pause (back to to-do)</button>{% endif %}
+      {% else %}<button class="mi" name="status" value="pending">↩&nbsp; Back to to-do</button>{% endif %}
+      <button class="mi" name="status" value="on_hold">⏸&nbsp; Put on hold</button>
+    </form>
+    {% elif t.status == 'on_hold' %}
+    <form method="post" action="/task/{{ t.id }}/status">{{ hidden_next(here) }}
+      <button class="mi" name="status" value="in_progress">▶&nbsp; Resume (in progress)</button>
+      <button class="mi" name="status" value="pending">↩&nbsp; Resume as to-do</button>
     </form>
     {% endif %}
     <details class="sub">
@@ -362,7 +372,7 @@
 {%- endmacro %}
 
 {% macro task_row(t, ctx, here) -%}
-{% set live = t.status in ('pending', 'in_progress', 'waiting') %}
+{% set live = t.status in ('pending', 'in_progress', 'waiting', 'on_hold') %}
 <li class="task p-{{ t.priority }} st-{{ t.status }} {{ 'is-pinned' if t.pinned and live }}" id="t{{ t.id }}">
   <form method="post" action="/task/{{ t.id }}/status" class="chkf">{{ hidden_next(here) }}
     {% if t.status == 'done' %}<button class="chk on" name="status" value="pending" title="Done. Click to reopen." aria-label="Mark not done">✓</button>

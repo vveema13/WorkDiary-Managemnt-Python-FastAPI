@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   description   TEXT NOT NULL DEFAULT '',
   priority      TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('high','medium','low')),
   status        TEXT NOT NULL DEFAULT 'pending'
-                CHECK (status IN ('pending','in_progress','waiting','done','dropped')),
+                CHECK (status IN ('pending','in_progress','waiting','on_hold','done','dropped')),
   tags          TEXT NOT NULL DEFAULT '',           -- comma-separated, lowercase, sorted
   source        TEXT NOT NULL DEFAULT 'planned' CHECK (source IN ('planned','unplanned')),
   plan_date     TEXT NOT NULL,                      -- YYYY-MM-DD: the day the task currently sits on
@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 """
 # status 'waiting' = the task is BLOCKED until an open blocking confirmation is resolved.
 # A task that just has something pending confirmation keeps its normal status (see `confirmations`).
+# status 'on_hold' = paused on purpose: off the daily plan (not carried forward or overdue) until resumed.
 
 DAY_ENTRIES_DDL = """
 CREATE TABLE IF NOT EXISTS day_entries (
@@ -242,6 +243,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "plan_cutoff": "11:00",
     # How many recent progress updates to show under each task (the rest expand on click).
     "updates_shown": "3",
+    # How many older updates each "Show more" click reveals.
+    "updates_more": "5",
     # A waiting item with no movement for this many days is flagged "stale".
     "waiting_stale_days": "14",
     # Where this person's notifications go (email: blank = their sign-in email).
@@ -309,13 +312,13 @@ def get_db(uid: int | None = None) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def _tasks_needs_rebuild() -> bool:
-    """True for databases created before the 'waiting' status existed.
+def _tasks_needs_rebuild(status: str) -> bool:
+    """True when the tasks table's CHECK constraint predates `status` ('waiting', later 'on_hold').
 
     SQLite can't ALTER a CHECK constraint, so those need the tasks table rebuilt (see _rebuild_tasks)."""
     with get_db() as c:
         r = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone()
-    return bool(r) and "'waiting'" not in r["sql"]
+    return bool(r) and f"'{status}'" not in r["sql"]
 
 
 def _backup_before_migration() -> Path:
@@ -432,7 +435,7 @@ def _rebuild_day_entries() -> None:
 def init_db() -> None:
     with get_db() as c:
         c.executescript(USERS_DDL)          # referenced by the tables rebuilt / altered below
-    if _tasks_needs_rebuild():
+    if _tasks_needs_rebuild("waiting"):
         _rebuild_tasks()
     _rebuild_day_entries()
     with get_db() as c:
@@ -446,6 +449,10 @@ def init_db() -> None:
             "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", DEFAULT_SETTINGS.items()
         )
     _migrate_waiting_columns()
+    if _tasks_needs_rebuild("on_hold"):     # after the v3 → v4 move: a rebuild drops the old waiting columns
+        _rebuild_tasks()
+        with get_db() as c:
+            c.executescript(SCHEMA)          # the rebuild dropped the tasks indexes; recreate them
 
 
 def get_settings(c: sqlite3.Connection) -> dict[str, str]:

@@ -12,9 +12,9 @@ from datetime import date, datetime, timedelta
 from .db import get_settings, mine, uid
 
 PRIORITIES = ("high", "medium", "low")
-STATUSES = ("pending", "in_progress", "waiting", "done", "dropped")
-OPEN_STATUSES = ("pending", "in_progress")          # actionable now; "waiting" = blocked
-LIVE_STATUSES = ("pending", "in_progress", "waiting")  # not finished
+STATUSES = ("pending", "in_progress", "waiting", "on_hold", "done", "dropped")
+OPEN_STATUSES = ("pending", "in_progress")          # actionable now; "waiting" = blocked, "on_hold" = paused
+LIVE_STATUSES = ("pending", "in_progress", "waiting", "on_hold")  # not finished
 SOURCES = ("planned", "unplanned")
 
 OPEN_SQL = "status IN ('pending','in_progress')"
@@ -351,6 +351,11 @@ def update_task(c: sqlite3.Connection, task_id: int, **fields) -> None:
         if t["status"] == "waiting" and changes["status"] != "waiting":
             # unblocked by hand: keep tracking the confirmations, but they no longer block the task
             c.execute("UPDATE confirmations SET blocking = 0 WHERE task_id = ? AND status = 'open'", (task_id,))
+        if t["status"] == "on_hold" and changes["status"] in OPEN_STATUSES and not new_plan \
+                and t["plan_date"] < today().isoformat():
+            # resumed: back on today's plan (not "pending from earlier"); not counted as a carry-forward
+            changes["plan_date"] = today().isoformat()
+            _event(c, task_id, "resumed", t["plan_date"], changes["plan_date"])
     if "remind_at" in changes:
         changes["reminded_at"] = None
     if changes:
@@ -359,9 +364,9 @@ def update_task(c: sqlite3.Connection, task_id: int, **fields) -> None:
         c.execute(f"UPDATE tasks SET {cols} WHERE id = ?", (*changes.values(), task_id))
         if "status" in changes:
             _event(c, task_id, changes["status"])
-            if changes["status"] in ("done", "dropped"):
+            if changes["status"] in ("done", "dropped", "on_hold"):
                 from . import timetrack
-                timetrack.stop(c, task_id)              # finishing a task stops its timer
+                timetrack.stop(c, task_id)              # finishing or pausing a task stops its timer
         if "pinned" in changes:
             _event(c, task_id, "pinned" if changes["pinned"] else "unpinned")
     if new_plan:
@@ -568,7 +573,7 @@ def open_confirmations(c: sqlite3.Connection, day: date | None = None) -> list[d
                (SELECT at   FROM task_updates u WHERE u.task_id = t.id ORDER BY u.id DESC LIMIT 1) AS last_update_at,
                (SELECT COUNT(*) FROM task_updates u WHERE u.task_id = t.id) AS update_count
         FROM confirmations cf JOIN tasks t ON t.id = cf.task_id
-        WHERE cf.status = 'open' AND {mine(c, 't')} AND t.status IN ('pending','in_progress','waiting')""")
+        WHERE cf.status = 'open' AND {mine(c, 't')} AND t.status IN ('pending','in_progress','waiting','on_hold')""")
     for x in items:
         last = max(filter(None, [x["created_at"], x["last_update_at"]]))
         x["waiting_days"] = (d - date.fromisoformat(x["created_at"][:10])).days
@@ -624,7 +629,7 @@ def roll_all(c: sqlite3.Connection, day: date | None = None) -> int:
 
 
 _PRIO_RANK = {"low": 0, "medium": 1, "high": 2}
-_STATUS_RANK = {"done": 0, "dropped": 0, "pending": 1, "in_progress": 2, "waiting": 3}
+_STATUS_RANK = {"done": 0, "dropped": 0, "on_hold": 1, "pending": 1, "in_progress": 2, "waiting": 3}
 
 
 def merge_tasks(c: sqlite3.Connection, keep_id: int, other_id: int, title: str | None = None) -> int:
@@ -744,11 +749,16 @@ def attach_updates(c: sqlite3.Connection, items: list[dict], shown: int | None =
     recent_updates: the newest `shown` of the rest · older_updates: the rest ·
     last_update / last_update_at / update_count for convenience.
     """
+    s = get_settings(c)
     if shown is None:
         try:
-            shown = max(1, int(get_settings(c).get("updates_shown", "3")))
+            shown = max(1, int(s.get("updates_shown", "3")))
         except ValueError:
             shown = 3
+    try:
+        step = max(1, int(s.get("updates_more", "5")))
+    except ValueError:
+        step = 5
     ids = list({t["id"] for t in items})
     by_task: dict[int, list[dict]] = {}
     if ids:
@@ -763,6 +773,7 @@ def attach_updates(c: sqlite3.Connection, items: list[dict], shown: int | None =
         t["pinned_updates"] = [u for u in ups if u["pinned"]]
         t["recent_updates"] = rest[:shown]
         t["older_updates"] = rest[shown:]
+        t["older_step"] = step                  # "Show more" reveals this many at a time
         t["update_count"] = len(ups)
         t["last_update"] = ups[0]["text"] if ups else None
         t["last_update_at"] = ups[0]["at"] if ups else None
@@ -802,6 +813,7 @@ class DayView:
     pinned: list[dict] = field(default_factory=list)     # today only: all live pinned tasks (side panel)
     waiting: list[dict] = field(default_factory=list)    # today only: open confirmations (side panel)
     blocked: list[dict] = field(default_factory=list)    # today only: tasks blocked until confirmed
+    on_hold: list[dict] = field(default_factory=list)    # today only: tasks paused on purpose
     overdue: list[dict] = field(default_factory=list)    # today only: open & due before today
     carried: list[dict] = field(default_factory=list)    # today only: open, from earlier days
     planned: list[dict] = field(default_factory=list)    # open tasks for this day (any status on past days)
@@ -833,10 +845,11 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
     if v.is_today:
         # Pinned = "keep it on my day": a pinned task always sits in Today's plan (never "pending from
         # earlier"), and is also listed compactly in the side panel.
-        v.pinned = rows(c, f"SELECT * FROM tasks WHERE {M} AND status IN ('pending','in_progress','waiting') AND pinned = 1 "
+        v.pinned = rows(c, f"SELECT * FROM tasks WHERE {M} AND status IN ('pending','in_progress','waiting','on_hold') AND pinned = 1 "
                            f"ORDER BY {ORDER_SQL}")
         v.waiting = open_confirmations(c, day)
         v.blocked = rows(c, f"SELECT * FROM tasks WHERE {M} AND status = 'waiting' ORDER BY {ORDER_SQL}")
+        v.on_hold = rows(c, f"SELECT * FROM tasks WHERE {M} AND status = 'on_hold' ORDER BY updated_at DESC")
         v.overdue = rows(c, f"SELECT * FROM tasks WHERE {M} AND {OPEN_SQL} AND due_date < ? "
                             f"ORDER BY due_date, {ORDER_SQL}", (d,))
         v.carried = rows(c, f"SELECT * FROM tasks WHERE {M} AND {OPEN_SQL} AND pinned = 0 AND plan_date < ? "
@@ -863,14 +876,14 @@ def day_view(c: sqlite3.Connection, day: date | None = None) -> DayView:
             c,
             "SELECT t.*, e.to_date AS moved_to, MAX(e.id) AS _ev FROM task_events e "
             "JOIN tasks t ON t.id = e.task_id "
-            f"WHERE {mine(c, 't')} AND e.from_date = ? AND e.kind IN ('rolled','rescheduled','unblocked') AND t.plan_date != ? "
+            f"WHERE {mine(c, 't')} AND e.from_date = ? AND e.kind IN ('rolled','rescheduled','unblocked','resumed') AND t.plan_date != ? "
             "GROUP BY t.id ORDER BY t.id",
             (d, d),
         )
-    everything = (v.pinned + v.blocked + v.overdue + v.carried + v.planned + v.done + v.moved_out + v.came_up
+    everything = (v.pinned + v.blocked + v.on_hold + v.overdue + v.carried + v.planned + v.done + v.moved_out + v.came_up
                   + v.upcoming)
     attach_confirmations(c, everything)
-    attach_updates(c, v.pinned + v.blocked + v.overdue + v.carried + v.planned + v.done + v.moved_out + v.came_up + v.upcoming)
+    attach_updates(c, v.pinned + v.blocked + v.on_hold + v.overdue + v.carried + v.planned + v.done + v.moved_out + v.came_up + v.upcoming)
     from . import attachments
     attachments.attach_files(c, everything, v.waiting)
     from . import milestones, recurring, timetrack

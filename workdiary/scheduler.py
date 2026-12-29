@@ -117,7 +117,7 @@ def run_due_alerts(force: bool = False, day: date | None = None, user: int | Non
 
 def _reminders_one(u: int, now: datetime) -> int:
     with get_db(u) as c:
-        due = tasks.rows(c, f"SELECT * FROM tasks WHERE {mine(c)} AND status IN ('pending','in_progress','waiting') "
+        due = tasks.rows(c, f"SELECT * FROM tasks WHERE {mine(c)} AND status IN ('pending','in_progress','waiting','on_hold') "
                             "AND remind_at IS NOT NULL "
                             "AND reminded_at IS NULL AND remind_at <= ?", (now.strftime("%Y-%m-%d %H:%M"),))
         for t in due:  # mark first: a failing channel must not re-fire every minute

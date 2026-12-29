@@ -21,14 +21,14 @@
 {% endmacro %}
 
 {% macro card(t, col=none, earlier=false) %}
-  {% set is_open = t.status in ('pending', 'in_progress', 'waiting') %}
+  {% set is_open = t.status in ('pending', 'in_progress', 'waiting', 'on_hold') %}
   {% set late = is_open and (earlier or (col and col.is_past)) %}
   <article class="bcard prio-{{ t.priority }} st-{{ t.status }}{{ ' late' if late }}" data-id="{{ t.id }}"
            {% if is_open %}draggable="true"{% endif %}>
     <a class="btitle" href="/task/{{ t.id }}?next={{ here | urlencode }}">{% if t.status == 'done' %}<span class="btick" aria-label="Done">✓</span>{% endif %}{{ t.title }}</a>
     {% set bits %}
       {% if t.priority == 'high' and is_open %}<span class="bprio">High</span>{% endif %}
-      {% if t.status == 'in_progress' %}<span class="bst prog">In progress</span>{% elif t.status == 'waiting' %}<span class="bst blk">Blocked</span>{% endif %}
+      {% if t.status == 'in_progress' %}<span class="bst prog">In progress</span>{% elif t.status == 'waiting' %}<span class="bst blk">Blocked</span>{% elif t.status == 'on_hold' %}<span class="bst hold">On hold</span>{% endif %}
       {% if late %}<span class="blate" title="Planned for {{ t.plan_date | short }} and not done yet">from {{ t.plan_date | short }}</span>{% endif %}
       {% if t.due_date and is_open %}<span class="bdue {{ 'over' if t.due_date < wk.today.isoformat() }}">Due {{ t.due_date | short }}</span>{% endif %}
       {% if t.pinned and is_open %}<span title="Pinned: stays on Today until done">📌</span>{% endif %}

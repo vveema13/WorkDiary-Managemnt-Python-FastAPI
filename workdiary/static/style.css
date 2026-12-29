@@ -134,6 +134,8 @@ details[open] > summary.sec-head h2::after { content: "▾"; }
 .sec.warn .sec-head h2 { color: var(--bad); }
 .sec.carry .sec-head h2 { color: var(--warn); }
 .sec.blocked .sec-head h2 { color: var(--bad); }
+.sec.hold .sec-head h2 { color: var(--warn); }
+.sec.hold .task .title { color: var(--muted); }
 .sec.muted .task .title, .sec.done .task .title { color: var(--muted); }
 .sec > p, .sec > table, .sec > ul.log, .sec > ul.updates, .sec > .form, .sec > .capture, .sec > .cline, .sec > details.add-conf,
 .sec > .stats { margin-left: 14px; margin-right: 14px; }
@@ -200,6 +202,7 @@ ul.tasks { list-style: none; margin: 0; padding: 0; }
 .pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: .72rem; font-weight: 600; line-height: 1.6; white-space: nowrap; }
 .st-progress { background: var(--accent-soft); color: var(--accent); }
 .st-blocked { background: var(--bad-soft); color: var(--bad); }
+.st-hold { background: var(--warn-soft); color: var(--warn); }
 .st-done { background: var(--ok-soft); color: var(--ok); }
 .st-dropped { background: var(--hover); color: var(--muted); }
 .plabel { font-size: .66rem; font-weight: 700; letter-spacing: .04em; padding: 0 5px; border-radius: 4px; line-height: 1.6; }
@@ -850,6 +853,7 @@ a.bday:hover { color: var(--accent); }
 .bprio { color: var(--high); font-weight: 600; }
 .bst.prog { color: var(--accent); font-weight: 600; }
 .bst.blk { color: var(--wait); font-weight: 600; }
+.bst.hold { color: var(--warn); font-weight: 600; }
 .blate { color: var(--warn); }
 .bdue.over { color: var(--bad); font-weight: 600; }
 details.bmove { position: absolute; top: 3px; right: 3px; }
@@ -915,3 +919,14 @@ details.bmove { position: absolute; top: 3px; right: 3px; }
 }
 /* long links / file names / IDs in text must wrap instead of widening the page (phones) */
 .update-text, .desc, .next-line, .remind-line, .wwhat, .tl-note, .pagehead h1 { overflow-wrap: anywhere; min-width: 0; }
+
+/* older updates: revealed a few at a time by "Show more" */
+.older li.old:not(.shown) { display: none; }
+.older:not(.open) > ul.upd-list { display: none; }
+.older > ul.upd-list { margin-top: 2px; }
+.older-more, .older-less { background: none; border: 0; padding: 0; margin: 4px 0 0 12px; font: inherit; font-size: .78rem;
+  color: var(--accent); cursor: pointer; }
+.older-more:hover, .older-less:hover { text-decoration: underline; }
+.older-more:focus-visible, .older-less:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.older-left { margin-left: 6px; font-size: .74rem; color: var(--faint); }
+.older-more[hidden] + .older-left:empty { display: none; }

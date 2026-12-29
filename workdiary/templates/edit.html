@@ -117,7 +117,7 @@
   </div>
 </section>
 
-{% set t_live = t.status in ('pending', 'in_progress', 'waiting') %}
+{% set t_live = t.status in ('pending', 'in_progress', 'waiting', 'on_hold') %}
 <section class="sec" id="time">
   <div class="sec-head"><h2>⏱ Time</h2>{% if timelog.total %}<span class="muted small">{{ timelog.total | dur }} in total</span>{% endif %}</div>
   <div class="sec-body">
@@ -209,7 +209,7 @@
       <select name="priority">{% for p in ['high','medium','low'] %}<option {{ 'selected' if t.priority == p }}>{{ p }}</option>{% endfor %}</select>
     </label>
     <label>Status
-      <select name="status">{% for s, label in [('pending','to do'),('in_progress','in progress'),('waiting','blocked (until confirmed)'),('done','done'),('dropped','dropped')] if s != 'waiting' or t.status == 'waiting' %}<option value="{{ s }}" {{ 'selected' if t.status == s }}>{{ label }}</option>{% endfor %}</select>
+      <select name="status">{% for s, label in [('pending','to do'),('in_progress','in progress'),('waiting','blocked (until confirmed)'),('on_hold','on hold'),('done','done'),('dropped','dropped')] if s != 'waiting' or t.status == 'waiting' %}<option value="{{ s }}" {{ 'selected' if t.status == s }}>{{ label }}</option>{% endfor %}</select>
     </label>
     <label>Type
       <select name="source">

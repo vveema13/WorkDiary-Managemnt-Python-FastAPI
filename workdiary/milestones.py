@@ -217,7 +217,7 @@ def due(c: sqlite3.Connection, day: date | None = None) -> list[dict]:
     d = (day or today()).isoformat()
     return rows(c, "SELECT m.*, t.title AS task_title, t.priority FROM milestones m JOIN tasks t ON t.id = m.task_id "
                    f"WHERE {mine(c, 't')} AND m.done_at IS NULL AND m.target_date IS NOT NULL AND m.target_date <= ? "
-                   "AND t.status IN ('pending', 'in_progress', 'waiting') ORDER BY m.target_date, t.id", (d,))
+                   "AND t.status IN ('pending', 'in_progress', 'waiting', 'on_hold') ORDER BY m.target_date, t.id", (d,))
 
 
 def alerts(c: sqlite3.Connection, day: date | None = None) -> list[dict]:
@@ -227,7 +227,7 @@ def alerts(c: sqlite3.Connection, day: date | None = None) -> list[dict]:
     out = []
     for m in rows(c, "SELECT m.*, t.title AS task_title, t.priority FROM milestones m JOIN tasks t ON t.id = m.task_id "
                      f"WHERE {mine(c, 't')} AND m.done_at IS NULL AND m.target_date IS NOT NULL "
-                     "AND t.status IN ('pending', 'in_progress', 'waiting') ORDER BY m.target_date, t.id"):
+                     "AND t.status IN ('pending', 'in_progress', 'waiting', 'on_hold') ORDER BY m.target_date, t.id"):
         left = (date.fromisoformat(m["target_date"]) - day).days
         if left <= m["warn_days"]:
             m["days_left"] = left
@@ -239,7 +239,7 @@ def due_reminders(c: sqlite3.Connection, now: str) -> list[dict]:
     """One-off milestone reminders whose time has come (not done, open task, not sent yet)."""
     return rows(c, "SELECT m.*, t.title AS task_title, t.priority FROM milestones m JOIN tasks t ON t.id = m.task_id "
                    f"WHERE {mine(c, 't')} AND m.remind_at IS NOT NULL AND m.reminded_at IS NULL AND m.remind_at <= ? "
-                   "AND m.done_at IS NULL AND t.status IN ('pending', 'in_progress', 'waiting')", (now,))
+                   "AND m.done_at IS NULL AND t.status IN ('pending', 'in_progress', 'waiting', 'on_hold')", (now,))
 
 
 def left_text(days_left: int) -> str:

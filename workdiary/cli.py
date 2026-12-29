@@ -37,7 +37,7 @@ def get_db():
             raise typer.Exit(1)
     return db.get_db(u["id"])
 
-_MARK = {"pending": "[ ]", "in_progress": "[~]", "waiting": "[?]", "done": "[x]", "dropped": "[-]"}
+_MARK = {"pending": "[ ]", "in_progress": "[~]", "waiting": "[?]", "on_hold": "[=]", "done": "[x]", "dropped": "[-]"}
 _PRIO = {"high": ("H", "red"), "medium": ("M", "yellow"), "low": ("L", "bright_black")}
 
 
@@ -59,6 +59,8 @@ def _task_line(t: dict, note: str = "") -> None:
         meta.append(typer.style("in progress", fg="blue"))
     if t["status"] == "waiting":
         meta.append(typer.style("⛔ blocked", fg="magenta", bold=True))
+    if t["status"] == "on_hold":
+        meta.append(typer.style("⏸ on hold", fg="yellow", bold=True))
     if t["source"] == "unplanned":
         meta.append("⚡ came up")
     if t.get("due_date"):
@@ -214,6 +216,7 @@ def ls(day: Annotated[Optional[str], typer.Argument(help="today | yesterday | fr
             for t in v.waiting:
                 _waiting_card(t)
         _section("⛔ BLOCKED UNTIL CONFIRMED", v.blocked, "magenta")
+        _section("⏸  ON HOLD", v.on_hold, "yellow")
         _section("⚠️  OVERDUE", v.overdue, "red")
         _section("↩️  PENDING FROM EARLIER", v.carried, "yellow",
                  note_fn=lambda t: typer.style(_carried_note(t, d), fg="yellow"))
@@ -290,6 +293,12 @@ def done(ids: IdsArg):
 def start(ids: IdsArg):
     """Mark task(s) in progress."""
     _status(ids, "in_progress", "in progress")
+
+
+@app.command()
+def hold(ids: IdsArg):
+    """Put task(s) on hold: off the daily plan until resumed (`wd start` or `wd undo`)."""
+    _status(ids, "on_hold", "on hold ⏸")
 
 
 @app.command()

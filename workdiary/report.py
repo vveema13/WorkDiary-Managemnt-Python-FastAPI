@@ -49,16 +49,16 @@ def build(c: sqlite3.Connection, start: date, end: date) -> dict:
                             f"WHERE {mine(c, 't')} AND m.done_at IS NOT NULL AND substr(m.done_at,1,10) BETWEEN ? AND ? "
                             "ORDER BY m.done_at", (s, e))
     # open work you actually touched in the period (or that is in progress)
-    active = tasks.rows(c, f"SELECT * FROM tasks WHERE {M} AND status IN ('pending','in_progress','waiting') AND ("
+    active = tasks.rows(c, f"SELECT * FROM tasks WHERE {M} AND status IN ('pending','in_progress','waiting','on_hold') AND ("
                            "status = 'in_progress' OR id IN (SELECT task_id FROM task_updates WHERE substr(at,1,10) BETWEEN ? AND ?)"
                            ") ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, plan_date", (s, e))
     nxt_s, nxt_e = (end + timedelta(days=1)).isoformat(), (end + timedelta(days=7)).isoformat()
-    coming = tasks.rows(c, f"SELECT * FROM tasks WHERE {M} AND status IN ('pending','in_progress','waiting') AND ("
+    coming = tasks.rows(c, f"SELECT * FROM tasks WHERE {M} AND status IN ('pending','in_progress','waiting','on_hold') AND ("
                            "plan_date BETWEEN ? AND ? OR due_date BETWEEN ? AND ?) ORDER BY COALESCE(due_date, plan_date)",
                         (nxt_s, nxt_e, nxt_s, nxt_e))
     ms_next = tasks.rows(c, f"SELECT m.title, m.target_date, t.title AS task_title FROM milestones m JOIN tasks t ON t.id = m.task_id "
                             f"WHERE {mine(c, 't')} AND m.done_at IS NULL AND m.target_date BETWEEN ? AND ? "
-                            "AND t.status IN ('pending','in_progress','waiting') ORDER BY m.target_date", (nxt_s, nxt_e))
+                            "AND t.status IN ('pending','in_progress','waiting','on_hold') ORDER BY m.target_date", (nxt_s, nxt_e))
     waiting = tasks.open_confirmations(c, end)
     tasks.attach_updates(c, done + active)
     milestones.attach(c, active)

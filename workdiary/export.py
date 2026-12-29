@@ -13,7 +13,7 @@ from . import config, db, tasks
 TASK_COLUMNS = ["id", "title", "description", "priority", "status", "tags", "source", "plan_date",
                 "original_date", "carry_count", "pinned", "due_date", "remind_at", "created_at", "updated_at",
                 "completed_at", "next_step", "open_confirmations", "update_count", "last_update_at", "last_update"]
-_MARK = {"done": "[x]", "pending": "[ ]", "in_progress": "[~]", "waiting": "[?]", "dropped": "[-]"}
+_MARK = {"done": "[x]", "pending": "[ ]", "in_progress": "[~]", "waiting": "[?]", "on_hold": "[=]", "dropped": "[-]"}
 
 
 def _in_range(d: str | None, start: date | None, end: date | None) -> bool:

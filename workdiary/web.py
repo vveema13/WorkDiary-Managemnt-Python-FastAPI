@@ -228,7 +228,7 @@ def _here(request: Request) -> str:
     return request.url.path + ("?" + urlencode(q) if q else "")
 
 
-_LIVE = "t.status IN ('pending','in_progress','waiting')"
+_LIVE = "t.status IN ('pending','in_progress','waiting','on_hold')"
 
 
 def _render(request: Request, template: str, **ctx):
@@ -309,7 +309,8 @@ def _act(fn, next_url: str, ok_msg: str):
 
 @app.post("/task/{task_id}/status")
 def task_status(task_id: int, status: Annotated[str, Form()], next: Annotated[str, Form()] = "/"):
-    labels = {"done": "Done ✓", "in_progress": "In progress", "pending": "To do", "dropped": "Dropped"}
+    labels = {"done": "Done ✓", "in_progress": "In progress", "pending": "To do", "dropped": "Dropped",
+              "on_hold": "On hold ⏸"}
     return _act(lambda c: tasks.set_status(c, task_id, status), next, f"#{task_id}: {labels.get(status, status)}")
 
 
@@ -620,7 +621,7 @@ def task_edit(request: Request, task_id: int, next: str = "/"):
         from . import recurring
         repeat = recurring.for_task(c, task_id)
         timelog = timetrack.for_task(c, task_id)
-        merge_opts = tasks.rows(c, f"SELECT id, title FROM tasks WHERE {db.mine(c)} AND id != ? AND status IN ('pending','in_progress','waiting') "
+        merge_opts = tasks.rows(c, f"SELECT id, title FROM tasks WHERE {db.mine(c)} AND id != ? AND status IN ('pending','in_progress','waiting','on_hold') "
                                    "ORDER BY plan_date DESC, id DESC LIMIT 100", (task_id,))
     return _render(request, "edit.html", t=t, events=events, updates=updates, confs=confs, next=next,
                    ms_sources=ms_sources, merge_opts=merge_opts, repeat=repeat, weekdays=WEEKDAYS,
@@ -715,6 +716,7 @@ def settings_save(request: Request,
                   due_alert_time: Annotated[str, Form()],
                   plan_cutoff: Annotated[str, Form()],
                   updates_shown: Annotated[int, Form(ge=1, le=20)] = 3,
+                  updates_more: Annotated[int, Form(ge=1, le=50)] = 5,
                   waiting_stale_days: Annotated[int, Form(ge=1, le=365)] = 14,
                   workdays: Annotated[list[str], Form()] = [],
                   notify_email: Annotated[str, Form()] = "",
@@ -742,6 +744,7 @@ def settings_save(request: Request,
     if hook and not hook.startswith("https://"):
         return _redirect("/settings", "⚠️ The Teams webhook link must start with https://")
     values = {**times, "workdays": ",".join(days), "updates_shown": str(updates_shown),
+              "updates_more": str(updates_more),
               "waiting_stale_days": str(waiting_stale_days), "email_to": email_to,
               "notify_email": "1" if notify_email else "0",
               "notify_teams": "1" if notify_teams else "0",
@@ -1246,7 +1249,7 @@ def week_move(task_id: Annotated[int, Form()], to: Annotated[str, Form()]):
             t = tasks.get_task(c, task_id)
             if not t:
                 return JSONResponse({"ok": False, "msg": "⚠️ Task not found"}, 404)
-            if t["status"] not in ("pending", "in_progress", "waiting"):
+            if t["status"] not in ("pending", "in_progress", "waiting", "on_hold"):
                 return JSONResponse({"ok": False, "msg": "⚠️ Only open tasks can be moved"}, 400)
             tasks.move_task(c, task_id, target.isoformat())
     except ValueError as e:

@@ -183,7 +183,7 @@ def materialize(c: sqlite3.Connection, day: date | None = None) -> list[int]:
         latest = dict(latest)
         if latest["original_date"] >= d or latest["plan_date"] >= d:
             continue                                     # already there (or the latest copy sits on/after today)
-        if latest["status"] in OPEN_STATUSES or latest["status"] == "waiting":
+        if latest["status"] in OPEN_STATUSES or latest["status"] in ("waiting", "on_hold"):
             continue                                     # previous one still open: it carries forward instead
         due = None
         if latest["due_date"]:

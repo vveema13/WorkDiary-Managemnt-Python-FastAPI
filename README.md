@@ -167,6 +167,7 @@ tests/           pytest (core logic, scheduler dedupe, web routes)
 Often only **one part** of a task waits on someone else (for example "which IVR selection goes to the BOT, after UAT") while you keep working on the rest. On the task, open **⋯ → Waiting for a confirmation…** (or run `wd wait`), then fill in **what** needs confirming, **who** it's waiting on, **when** it should happen and an optional **follow-up date**.
 - **Default: work continues.** The task keeps its status and stays on Today's plan, with a purple **⏳ Awaiting: …** line under it. The item also shows in the **Awaiting confirmation** panel on the right.
 - **Tick "This blocks the task"** only when you really can't continue. The task then moves to **Blocked until confirmed** (red). It isn't carried forward, and it comes back to Today, in progress, when the last blocking item is confirmed.
+- **On hold** is for pausing a task yourself, with nobody to wait on. Pick it from the status button (or More › Put on hold, or `wd hold 12`). The task moves to the **On hold** section: it isn't carried forward, overdue or repeated, and its timer stops. **Resume** (or starting its timer) puts it back on today's plan without counting as a carry-forward.
 - A task can wait on several things. Each one has its own **✓ Confirmed** (with an optional answer), **Partly** (log what's confirmed, narrow down what's left) and **⋯** (edit, or "not needed any more").
 - **Added one by mistake?** Click **✕** on the line or card → **Remove — added by mistake** (deleted completely), or **Not needed any more** (closed, kept in history). CLI: `wd unwait 12 --mistake`.
 - When a follow-up date is due you get one alert per day, the card turns red, and the Waiting count in the header turns red. An item quiet for 14 days is flagged "quiet" (change the number in Settings). **Waiting** in the top menu groups everything by person.
@@ -262,7 +263,7 @@ wd confirm 12 'Option 3 → BOT'                  # (-c N when a task waits on s
 wd partial 12 'Options 1–2 confirmed' -r 'Option 3 routing' -f mon
 wd unwait 12                                    # not needed any more
 wd waiting                                      # everything awaited, grouped by who
-wd start 12  /  wd done 12 13  /  wd drop 9  /  wd undo 12
+wd start 12  /  wd done 12 13  /  wd drop 9  /  wd undo 12  /  wd hold 12
 wd roll --all           pull all pending into today      wd roll 4 7
 wd move 8 mon           reschedule
 wd edit 8 --due +2 --remind 16:00 --tags billing,urgent
@@ -277,7 +278,7 @@ wd export -f md -o ~/Desktop/diary.md   ·   wd backup   ·   wd open
 2. **Triage the carry-over.** For each item under *Overdue* / *Pending from earlier*, choose **→ Today**, or **⋯** to move it to another date or drop it. Or use **Move all to today**.
 3. **Plan.** Type today's tasks in the capture box and press Enter after each. Add `!high`, `#tags` and `due:` as needed.
 4. **During the day,** capture anything that comes up straight away. Use the box (press `/` to focus it) or `wd add '…'` from the terminal. Use **⋯ → Start working** when you begin something, and click the circle when it's done.
-   On an ongoing task, click **＋ update** under it (or run `wd update 12 '…'`) to log progress. The last 3 updates show under the task (change the number in Settings). **Show N older updates** expands the rest, and the task page has them all.
+   On an ongoing task, click **＋ update** under it (or run `wd update 12 '…'`) to log progress. The last 3 updates show under the task (change the number in Settings). **Show 5 older updates** reveals the next 5 each time you click it, and **Hide older** folds them away again (set how many per click in Settings). The task page has them all.
    - **📌 Pin** long-running work. A pinned task sits at the top of Today's plan every day until it's done, and it is never "carried over".
    - **⏰** on every task sets a reminder in one click (30 min, 1 h, 2 h, 2 PM, 5 PM, tomorrow 10 AM, or a custom time). When one is set, the time shows next to it. Click it to change or clear it.
    - **⋯** has the rest: start/pause, waiting for a confirmation, move to tomorrow / next Monday / a date, edit, drop.

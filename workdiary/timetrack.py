@@ -62,7 +62,7 @@ def running(c: sqlite3.Connection) -> dict | None:
 def start(c: sqlite3.Connection, task_id: int) -> str | None:
     """Start the timer on a task. Stops any other running timer; returns its task title if one was stopped."""
     t = _require(c, task_id)
-    if t["status"] not in ("pending", "in_progress", "waiting"):
+    if t["status"] not in ("pending", "in_progress", "waiting", "on_hold"):
         raise ValueError("This task is finished; reopen it to track time")
     cur = running(c)
     if cur and cur["task_id"] == task_id:
@@ -75,6 +75,9 @@ def start(c: sqlite3.Connection, task_id: int) -> str | None:
               (task_id, now_str(), now_str()))
     if t["status"] == "pending":                                  # starting work = in progress
         c.execute("UPDATE tasks SET status = 'in_progress', updated_at = ? WHERE id = ?", (now_str(), task_id))
+    elif t["status"] == "on_hold":                                # starting work on a paused task resumes it
+        from .tasks import update_task
+        update_task(c, task_id, status="in_progress")
     return stopped
 
 

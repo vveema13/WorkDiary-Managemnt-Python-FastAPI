@@ -61,6 +61,8 @@
           <span class="hint-text">captures before this time count as planned</span></label>
         <label>Updates shown under a task <input type="number" name="updates_shown" min="1" max="20" value="{{ s.updates_shown }}" required>
           <span class="hint-text">older ones expand on click</span></label>
+        <label>Older updates per “Show more” <input type="number" name="updates_more" min="1" max="50" value="{{ s.updates_more }}" required>
+          <span class="hint-text">each click shows this many more</span></label>
         <label>Waiting item is “quiet” after (days) <input type="number" name="waiting_stale_days" min="1" max="365" value="{{ s.waiting_stale_days }}" required>
           <span class="hint-text">no update and no follow-up date</span></label>
       </div>

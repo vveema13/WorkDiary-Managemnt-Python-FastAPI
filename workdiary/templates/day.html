@@ -71,6 +71,7 @@
   <a href="#today" class="chip blue"><b>{{ v.planned | length }}</b> planned today</a>
   {% if n_prog %}<a href="#today" class="chip blue"><b>{{ n_prog }}</b> in progress</a>{% endif %}
   {% if v.blocked %}<a href="#blocked" class="chip red"><b>{{ v.blocked | length }}</b> blocked</a>{% endif %}
+  {% if v.on_hold %}<a href="#onhold" class="chip amber"><b>{{ v.on_hold | length }}</b> on hold</a>{% endif %}
   {% if v.waiting %}<a href="#waiting" class="chip purple {{ 'alert' if n_fu }}"><b>{{ v.waiting | length }}</b> awaiting confirmation</a>{% if n_fu %}<a href="#waiting" class="chip red alert"><b>{{ n_fu }}</b> to chase</a>{% endif %}{% endif %}
   <a href="#done" class="chip green"><b>{{ v.done | length }}</b> done</a>
 </nav>
@@ -90,6 +91,7 @@
     {% endif %}
     {{ section("Today's plan", v.planned, 'today', here, empty='Nothing planned yet. Type a task above and press Enter.', cls='today', sid='today') }}
     {{ section('Blocked until confirmed', v.blocked, 'blocked', here, cls='blocked', sid='blocked') }}
+    {{ section('On hold', v.on_hold, 'onhold', here, cls='hold', sid='onhold') }}
     {{ section('Done today', v.done, 'done', here, empty='Nothing finished yet today.', cls='done', sid='done', fold='closed') }}
     {{ section('Coming up · next 7 days', v.upcoming, 'upcoming', here, cls='muted', fold='closed') }}
   {% elif v.is_past %}
